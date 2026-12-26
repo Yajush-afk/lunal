@@ -92,13 +92,21 @@ export const authorizeSlackTaskInput = async (
   input: SlackTaskInput,
   expectedVersions?: SlackAuthorizationVersions,
   requireSteering = false,
+  verifyBoundDm = false,
 ) => {
   const decision = await authorizeSlackAction({
     slackTeamId: input.teamId,
     slackUserId: input.userId,
     channelId: input.channelId,
     isDm: input.isDm,
-    requiredScope: input.source === 'mention' ? 'mentions' : input.source === 'shortcut' ? 'slashCommands' : 'dms',
+    requiredScope:
+      input.source === 'mention'
+        ? 'mentions'
+        : input.source === 'shortcut'
+          ? 'slashCommands'
+          : input.source === 'thread_control'
+            ? 'posting'
+            : 'dms',
     requireSteering,
     expectedVersions,
   })
@@ -121,7 +129,7 @@ export const authorizeSlackTaskInput = async (
   }
   const sharedChannelDenial = { allowed: false as const, message: 'Lunal can start tasks only in internal channels in this workspace.' }
   let channel: SlackChannelInfo | undefined
-  if (!input.isDm || input.source === 'shortcut') {
+  if (!input.isDm || input.source === 'shortcut' || verifyBoundDm) {
     try {
       channel = await withSlackTaskToken(connection, (token) => slackConversationsInfo(token, input.channelId))
       if (input.isDm) {

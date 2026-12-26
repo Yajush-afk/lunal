@@ -777,14 +777,25 @@ model SlackTaskRequest {
   @@index([installationId, expiresAt])
 }
 
-/// One Lunal task per Slack conversation thread. The task ID is reserved before
-/// provisioning so concurrent starts cannot start separate sandboxes.
+/// One active Lunal task per Slack conversation thread. Disconnected rows retain their task origin.
 model SlackTaskBinding {
   id               String            @id @default(cuid())
   installationId   String
   installation     SlackInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
   channelId        String
   threadTs         String
+  /// Null after disconnect. The nullable unique key allows historical bindings for a thread.
+  activeThreadTs       String?
+  /// The Slack root of a disconnected task; threadTs then holds an inert unique key for older core versions.
+  disconnectedThreadTs String?
+  /// The original recipient for bot DMs. Older bindings verify it on first use.
+  slackOwnerUserId     String?
+  mutedAt          DateTime?
+  controlVersion   Int               @default(0)
+  cardTs           String?
+  cardLeaseUntil   DateTime?
+  cardFingerprint  String?
+  sourceUrl        String?
   ownerId          String
   owner            User              @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   taskId           String            @unique
@@ -794,5 +805,7 @@ model SlackTaskBinding {
   createdAt        DateTime          @default(now())
 
   @@unique([installationId, channelId, threadTs])
+  @@unique([installationId, channelId, activeThreadTs])
+  @@index([installationId, channelId, disconnectedThreadTs, createdAt], map: "SlackTaskBinding_thread_history_idx")
   @@unique([chatId, taskId])
 }

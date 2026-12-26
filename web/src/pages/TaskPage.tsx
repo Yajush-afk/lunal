@@ -624,6 +624,16 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
               onCloseBrowser={closeBrowserTab}
               onNewBrowser={newBrowserTab}
             />
+            {task.slackOrigin && (
+              <a
+                className="self-start px-3 pb-1 text-xs text-fg-muted hover:text-foreground hover:underline"
+                href={task.slackOrigin.url}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {task.slackOrigin.connected ? 'Open in Slack' : 'Open Slack origin (disconnected)'}
+              </a>
+            )}
             <div className="flex min-h-0 flex-1">
               {editorOpened && (
                 <div data-shortcut-area="editor" className={`min-h-0 min-w-0 flex-1 ${view === 'editor' ? '' : 'hidden'}`}>

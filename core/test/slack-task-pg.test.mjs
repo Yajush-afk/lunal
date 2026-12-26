@@ -18,7 +18,10 @@ process.env.GITHUB_APP_PRIVATE_KEY = generateKeyPairSync('rsa', {
   publicKeyEncoding: { type: 'spki', format: 'pem' },
 }).privateKey
 
+const { checkSlackLiveSteer } = await import('./slack-thread-steer-fixture.mjs')
 const { app } = await import('../src/app.js')
+const { syncSlackThreadCard } = await import('../src/services/slack-thread-card.js')
+const { getTask, toTaskDto } = await import('../src/services/task-service.js')
 const { encrypt } = await import('../src/lib/crypto.js')
 const { prisma } = await import('../src/lib/prisma.js')
 const { encryptSlackBotCredential, SLACK_REQUIRED_BOT_SCOPES } = await import('../src/lib/slack.js')
@@ -119,6 +122,7 @@ try {
   const owner = await makeUser(person)
   const neighbor = await makeUser(otherPerson)
   let channelError
+  let failCardUpdate = false
   let historyResponse
   let rateLimitHistory = false
   const downloadableFile = 'FVALID62'
@@ -181,6 +185,11 @@ try {
         permalink: `https://fixture.slack.com/archives/${channelId}/p${ts.replace('.', '')}`,
       })
     }
+    if (name === 'chat.update' && failCardUpdate) {
+      failCardUpdate = false
+      return Response.json({ ok: false, error: 'ratelimited' }, { status: 429, headers: { 'Retry-After': '1' } })
+    }
+    if (name === 'chat.postMessage') return Response.json({ ok: true, ts: `1771234567.${String(calls.length).padStart(6, '0')}` })
     if (name === 'views.open') return Response.json({ ok: true, view: { id: `V${calls.length}` } })
     return Response.json({ ok: true })
   }
@@ -279,7 +288,14 @@ try {
     },
     include: { chats: true },
   })
-  const data = { installationId, channelId, threadTs: rootTs, ownerId: owner.user.id, taskId: task.id, chatId: task.chats[0].id }
+  const data = {
+    installationId,
+    channelId,
+    threadTs: rootTs,
+    ownerId: owner.user.id,
+    taskId: task.id,
+    chatId: task.chats[0].id,
+  }
   const bindings = await Promise.all([
     prisma.slackTaskBinding.createMany({ data, skipDuplicates: true }),
     prisma.slackTaskBinding.createMany({ data, skipDuplicates: true }),
@@ -288,6 +304,8 @@ try {
     bindings.reduce((sum, result) => sum + result.count, 0),
     1,
   )
+  // The create above has the shape used by a core predating thread controls.
+  assert.equal((await prisma.slackTaskBinding.findUniqueOrThrow({ where: { taskId: task.id } })).activeThreadTs, rootTs)
   assert.equal(await post('events', mention('1771111111.000005', otherPerson, rootTs)), 200)
   await until(() => findReply('another Lunal task owner', channelId, rootTs))
   assert.equal(await post('events', mention('1771111111.000006', person, rootTs)), 200)
@@ -374,7 +392,7 @@ try {
   await until(() => findReply('Lunal task started', channelId, neighborTs))
   const readTask = (threadTs) =>
     prisma.slackTaskBinding.findUnique({
-      where: { installationId_channelId_threadTs: { installationId, channelId, threadTs } },
+      where: { installationId_channelId_activeThreadTs: { installationId, channelId, activeThreadTs: threadTs } },
       include: { task: { include: { messages: true } }, chat: true },
     })
   const own = await readTask(rootTs)
@@ -524,6 +542,259 @@ try {
   await prisma.task.delete({ where: { id: imported.taskId } })
   assert.equal(await prisma.taskAttachment.count({ where: { messageId: message.id } }), 0)
 
+  // The first valid start owns one card. Controls always target that card, chat and owner.
+  const active = await until(async () => {
+    const linked = await readTask(rootTs)
+    return linked?.cardTs && linked
+  })
+  const cardEdits = () => calls.filter(({ name, body }) => name === 'chat.update' && body.ts === active.cardTs)
+  const cardActions = (body) => body.blocks.find(({ type }) => type === 'actions').elements
+  const latestCard = () => cardEdits().at(-1)?.body ?? findReply('Lunal task started', channelId, rootTs).body
+  const button = (actionId) => cardActions(latestCard()).find(({ action_id }) => actionId === action_id)
+  const control = (action, userId = person, channel = channelId) => ({
+    type: 'block_actions',
+    team: { id: teamId },
+    user: { id: userId },
+    api_app_id: appId,
+    trigger_id: `control-${randomUUID()}`,
+    channel: { id: channel },
+    container: { type: 'message', message_ts: active.cardTs },
+    actions: [action],
+  })
+
+  assert.equal(await post('interactions', control(button('lunal_mute'), otherPerson)), 200)
+  assert.equal(await post('interactions', control(button('lunal_mute'), person, 'CWRONG63')), 200)
+  await delay(75)
+  assert.equal((await readTask(rootTs)).mutedAt, null)
+
+  const ownerLink = { slackTeamId_slackUserId: { slackTeamId: teamId, slackUserId: person } }
+  await prisma.slackIdentityLink.update({ where: ownerLink, data: { status: 'UNLINKED', version: { increment: 1 } } })
+  assert.equal(await post('interactions', control(button('lunal_mute'))), 200)
+  await delay(75)
+  assert.equal((await readTask(rootTs)).mutedAt, null)
+  await prisma.slackIdentityLink.update({ where: ownerLink, data: { status: 'ACTIVE', version: { increment: 1 } } })
+
+  const oldFollowUp = button('lunal_follow_up')
+  const channelRule = { installationId_slackChannelId: { installationId, slackChannelId: channelId } }
+  const changeSteering = (allowSteering) =>
+    prisma.slackChannelRule.update({
+      where: channelRule,
+      data: { allowSteering, policyVersion: { increment: 1 } },
+    })
+  await changeSteering(false)
+  await syncSlackThreadCard(active.taskId, { chatId: active.chatId })
+  assert.equal(button('lunal_follow_up'), undefined)
+  assert.equal(await post('interactions', control(oldFollowUp)), 200)
+  await until(() =>
+    calls.find(
+      ({ name, body }) =>
+        name === 'views.update' && JSON.stringify(body.view).includes('Follow-up steering is disabled for this Slack channel.'),
+    ),
+  )
+
+  const otherChat = await prisma.taskChat.create({ data: { taskId: active.taskId, number: 1, status: 'RUNNING' } })
+  const beforeOtherChat = cardEdits().length
+  await syncSlackThreadCard(active.taskId, { chatId: otherChat.id })
+  assert.equal(cardEdits().length, beforeOtherChat)
+
+  const startFixtureRun = async () => {
+    await prisma.taskChat.update({ where: { id: active.chatId }, data: { status: 'RUNNING' } })
+    return prisma.taskMessage.create({
+      data: { taskId: active.taskId, chatId: active.chatId, role: 'AGENT', status: 'RUNNING', createdAt: new Date() },
+    })
+  }
+  const oldRun = await startFixtureRun()
+  await syncSlackThreadCard(active.taskId, { chatId: active.chatId })
+  const staleStop = button('lunal_stop')
+  assert.ok(staleStop.value.endsWith(oldRun.id))
+  await prisma.taskMessage.update({ where: { id: oldRun.id }, data: { status: 'DONE' } })
+  const nextRun = await startFixtureRun()
+  await syncSlackThreadCard(active.taskId, { chatId: active.chatId })
+  const newerStop = button('lunal_stop')
+  assert.ok(newerStop.value.endsWith(nextRun.id))
+  assert.equal(await post('interactions', control(staleStop)), 200)
+  await until(() => findReply('That run has already ended.', channelId, rootTs))
+  assert.equal((await prisma.taskMessage.findUniqueOrThrow({ where: { id: nextRun.id } })).status, 'RUNNING')
+
+  const muted = control(button('lunal_mute'))
+  failCardUpdate = true
+  assert.equal(await post('interactions', muted), 200)
+  await until(() => findReply('The Slack card could not refresh.', channelId, rootTs))
+  assert.ok((await readTask(rootTs)).mutedAt)
+  assert.equal((await readTask(rootTs)).controlVersion, 1)
+  assert.equal(await post('interactions', muted), 200)
+  await until(() => findReply('Use the latest Lunal card.', channelId, rootTs))
+  assert.ok(cardEdits().filter(({ body }) => body.text.startsWith('Slack updates muted')).length >= 2)
+  assert.equal((await readTask(rootTs)).controlVersion, 1)
+  assert.equal(await post('interactions', control(button('lunal_stop'))), 200)
+  await until(async () => (await prisma.taskMessage.findUniqueOrThrow({ where: { id: nextRun.id } })).status === 'DONE')
+  assert.equal((await prisma.taskChat.findUniqueOrThrow({ where: { id: otherChat.id } })).status, 'RUNNING')
+
+  const priorMutedEdits = cardEdits().length
+  await syncSlackThreadCard(active.taskId, { chatId: active.chatId })
+  assert.equal(cardEdits().length, priorMutedEdits)
+  assert.equal(await post('interactions', control(button('lunal_unmute'))), 200)
+  await until(() => cardEdits().find(({ body }) => body.text.startsWith('Stopped')))
+  assert.equal((await readTask(rootTs)).mutedAt, null)
+
+  // The Follow up button opens a prompt-only form and targets the existing chat.
+  await changeSteering(true)
+  await syncSlackThreadCard(active.taskId, { chatId: active.chatId })
+  const beforeFollowUp = calls.length
+  assert.equal(await post('interactions', control(button('lunal_follow_up'))), 200)
+  const followUpView = (
+    await until(() =>
+      calls.slice(beforeFollowUp).find(({ name, body }) => name === 'views.update' && body.view.submit?.text === 'Send follow-up'),
+    )
+  ).body.view
+  assert.equal(
+    await post('interactions', {
+      ...submit,
+      view: {
+        ...submit.view,
+        private_metadata: followUpView.private_metadata,
+        state: { values: { prompt: { value: { value: 'Continue from the current task' } } } },
+      },
+    }),
+    200,
+  )
+  await until(() => findReply('Follow-up started a new turn in the same Lunal chat.', channelId, rootTs))
+  const keptChat = await prisma.taskMessage.findFirst({ where: { taskId: active.taskId, content: 'Continue from the current task' } })
+  assert.equal(keptChat.chatId, active.chatId)
+  await until(async () => (await prisma.taskChat.findUniqueOrThrow({ where: { id: active.chatId } })).status === 'FAILED')
+
+  await checkSlackLiveSteer({
+    server,
+    binding: active,
+    owner,
+    until,
+    steer: async () => {
+      const beforeLiveSteer = calls.length
+      assert.equal(
+        await post('interactions', {
+          ...shortcut,
+          trigger_id: 'live-steer-quote',
+          message: { ts: '1771111111.000102', thread_ts: rootTs, text: 'Fixture Slack quote' },
+        }),
+        200,
+      )
+      const modal = (
+        await until(() =>
+          calls.slice(beforeLiveSteer).find(({ name, body }) => name === 'views.update' && body.view.submit?.text === 'Send follow-up'),
+        )
+      ).body.view
+      assert.equal(
+        await post('interactions', {
+          ...submit,
+          view: {
+            ...submit.view,
+            private_metadata: modal.private_metadata,
+            state: { values: { prompt: { value: { value: 'Summarize the selected message' } } } },
+          },
+        }),
+        200,
+      )
+      await until(() => findReply('Follow-up sent to the running agent.', channelId, rootTs))
+    },
+  })
+
+  assert.equal(await post('interactions', control(button('lunal_disconnect'))), 200)
+  await until(() => cardEdits().find(({ body }) => body.text.startsWith('Slack thread disconnected')))
+  assert.equal(await readTask(rootTs), null)
+  assert.equal(
+    await prisma.slackTaskBinding.findUnique({
+      where: { installationId_channelId_threadTs: { installationId, channelId, threadTs: rootTs } },
+    }),
+    null,
+    'A legacy core must not be able to steer the disconnected task',
+  )
+  assert.equal(toTaskDto(await getTask(owner.user.id, active.taskId)).slackOrigin.connected, false)
+
+  const restartTs = '1771111111.000109'
+  assert.equal(await post('events', mention(restartTs, person, rootTs)), 200)
+  const restart = await until(() => findReply('This thread was disconnected. Start a new Lunal task here?', channelId, rootTs))
+  assert.equal(await readTask(rootTs), null)
+  const restartAction = cardActions(restart.body)[0]
+  assert.equal(
+    await post('interactions', {
+      ...control(restartAction),
+      trigger_id: 'confirm-replacement-task',
+    }),
+    200,
+  )
+  const restartModal = (
+    await until(() =>
+      calls.find(({ name, body }) => name === 'views.update' && body.view.private_metadata?.startsWith(restartAction.value)),
+    )
+  ).body.view
+  const restartSubmission = { ...submit, view: { ...submit.view, private_metadata: restartModal.private_metadata } }
+  assert.deepEqual(await Promise.all([post('interactions', restartSubmission), post('interactions', restartSubmission)]), [200, 200])
+  const replacement = await until(() => readTask(rootTs))
+  assert.notEqual(replacement.taskId, active.taskId)
+  assert.equal(await prisma.slackTaskBinding.count({ where: { installationId, channelId, activeThreadTs: rootTs } }), 1)
+  assert.ok(await prisma.task.findUnique({ where: { id: active.taskId } }))
+  await until(async () => (await prisma.taskChat.findUniqueOrThrow({ where: { id: replacement.chatId } })).status === 'FAILED')
+  // The start acknowledgement runs independently of sandbox setup and can
+  // arrive after a fast fixture failure. Drain it before testing a new event.
+  await until(async () => (await readTask(rootTs))?.cardTs)
+
+  const dmCardTask = await prisma.task.create({
+    data: {
+      userId: owner.user.id,
+      repoFullName: 'example/test',
+      title: 'DM controls fixture',
+      sandboxCredentialId: owner.sandbox.id,
+      agentCredentialId: owner.agent.id,
+      chats: { create: { number: 0 } },
+    },
+    include: { chats: true },
+  })
+  const dmRoot = '1771111111.000099'
+  await prisma.slackTaskBinding.create({
+    data: {
+      installationId,
+      taskId: dmCardTask.id,
+      chatId: dmCardTask.chats[0].id,
+      ownerId: owner.user.id,
+      slackOwnerUserId: person,
+      channelId: dmId,
+      threadTs: dmRoot,
+      activeThreadTs: dmRoot,
+    },
+  })
+  const restoredScopes = (await prisma.slackInstallation.findUniqueOrThrow({ where: { id: installationId } })).grantedScopes
+  await prisma.slackInstallation.update({
+    where: { id: installationId },
+    data: { grantedScopes: restoredScopes.filter((scope) => scope !== 'commands') },
+  })
+  const beforeDmCard = calls.length
+  await syncSlackThreadCard(dmCardTask.id, { create: true })
+  const dmCard = findReply('Lunal task started', dmId, dmRoot)
+  const dmCardTs = (await prisma.slackTaskBinding.findUniqueOrThrow({ where: { taskId: dmCardTask.id } })).cardTs
+  const dmMute = {
+    ...control(
+      cardActions(dmCard.body).find(({ action_id }) => action_id === 'lunal_mute'),
+      person,
+      dmId,
+    ),
+    container: { type: 'message', message_ts: dmCardTs },
+  }
+  assert.equal(await post('interactions', dmMute), 200)
+  await until(() => findReply('Slack updates are muted.', dmId, dmRoot))
+  assert.equal(
+    calls.slice(beforeDmCard).some(({ name }) => name === 'conversations.info'),
+    false,
+  )
+  await prisma.task.delete({ where: { id: dmCardTask.id } })
+  const beforeDeleted = calls.length
+  assert.equal(await post('interactions', dmMute), 200)
+  await delay(50)
+  assert.equal(
+    calls.slice(beforeDeleted).some(({ name }) => name === 'chat.update'),
+    false,
+  )
+  await prisma.slackInstallation.update({ where: { id: installationId }, data: { grantedScopes: restoredScopes } })
+
   const missingTs = '1771111111.000011'
   const callsBeforeMissing = calls.length
   const tasksBeforeMissing = await prisma.task.count({ where: { userId: owner.user.id } })
@@ -542,9 +813,7 @@ try {
     async () => (await prisma.slackInstallation.findUniqueOrThrow({ where: { id: installationId } })).status === 'RECONNECT_REQUIRED',
   )
 
-  console.log(
-    'PASS: signed Slack task starts, routing, context retry, partial file review, replay protection, attachment deletion, and revocation',
-  )
+  console.log('PASS: signed Slack task starts, context import, thread controls, follow-up routing, restart confirmation, and revocation')
 } finally {
   globalThis.fetch = origFetch
   await new Promise((resolve) => server.close(resolve))

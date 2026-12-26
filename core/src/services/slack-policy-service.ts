@@ -524,6 +524,20 @@ export const upsertSlackChannelRule = async (
     return rule
   })
 
+  if (saved.enabled && input.allowSteering !== undefined) {
+    const { syncSlackThreadCard } = await import('./slack-thread-card.js')
+    const { logSlackTaskFailure } = await import('../lib/slack-task-log.js')
+    const bindings = await prisma.slackTaskBinding.findMany({
+      where: { installationId, channelId: saved.slackChannelId, activeThreadTs: { not: null }, cardTs: { not: null } },
+      select: { taskId: true },
+    })
+    // Update controls for muted threads too, without resuming automatic updates.
+    for (const { taskId } of bindings) {
+      void syncSlackThreadCard(taskId, { showMutedOrDisconnected: true }).catch((error) =>
+        logSlackTaskFailure('steering policy refresh', taskId, error),
+      )
+    }
+  }
   return toSlackChannelRuleView(saved)
 }
 

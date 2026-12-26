@@ -1,6 +1,5 @@
 import type { SlackAuthorizationVersions } from '@lunal/shared'
 import { Prisma } from '../generated/prisma/client.js'
-import { env } from '../config/env.js'
 import { HttpError, conflict } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
 import { logSlackTaskFailure } from '../lib/slack-task-log.js'
@@ -38,6 +37,13 @@ import { createTask, sendMessage } from './task-service.js'
 
 import { collectSlackContext, selectedSlackContext, slackThreadPermalink, type SlackContextPreview } from './slack-task-context.js'
 import { importSlackFiles } from './slack-task-files.js'
+import { syncSlackThreadCard } from './slack-thread-card.js'
+import {
+  applySlackThreadControl,
+  refreshStaleSlackCard,
+  slackControlOwnerNotice,
+  slackThreadControlTarget,
+} from './slack-thread-controls.js'
 
 type ReviewAction = 'lunal_retry_files' | 'lunal_continue_with_files'
 type ReviewButton = { action_id: 'lunal_choose_route' | ReviewAction; value: string; label: string }
@@ -86,29 +92,6 @@ const privateSlackReply = async (connection: SlackTaskConnection, input: SlackTa
   )
 }
 
-const ackTask = (connection: SlackTaskConnection, input: SlackTaskInput, taskId: string) => {
-  const url = new URL(`/tasks/${taskId}`, env.WEB_ORIGINS[0]).href
-  const title = 'Lunal task started.'
-  return withSlackTaskToken(connection, (token) =>
-    slackApiRequest('chat.postMessage', token, {
-      body: {
-        channel: input.channelId,
-        thread_ts: input.rootTs,
-        text: `${title} Open in Lunal: ${url}`,
-        unfurl_links: false,
-        unfurl_media: false,
-        blocks: [
-          { type: 'section', text: { type: 'plain_text', text: title } },
-          {
-            type: 'actions',
-            elements: [{ type: 'button', action_id: 'lunal_open_task', text: { type: 'plain_text', text: 'Open in Lunal' }, url }],
-          },
-        ],
-      },
-    }),
-  )
-}
-
 const claim = async (request: Request) =>
   (
     await prisma.slackTaskRequest.updateMany({
@@ -125,6 +108,7 @@ const runSlackRequest = async (
   followUpOnly = false,
   fileIds: string[] = [],
   retryingFiles = false,
+  followUpBindingId?: string,
 ) => {
   const connection = await slackTaskInstallation(input)
   if (!connection) return
@@ -149,7 +133,8 @@ const runSlackRequest = async (
     }
 
     const { lunalUserId, installation, versions } = authorization
-    const binding = await findSlackTaskBinding(installation.id, input)
+    const previousBinding = await findSlackTaskBinding(installation.id, input)
+    const binding = previousBinding?.activeThreadTs ? previousBinding : null
     const checkCurrent = async (steering = false) => {
       const current = await authorizeSlackTaskInput(input, versions, steering)
       if (!current.allowed || current.lunalUserId !== lunalUserId) {
@@ -162,12 +147,17 @@ const runSlackRequest = async (
       return
     }
 
+    if (followUpOnly && (!binding || followUpBindingId !== binding.id)) {
+      await replySafe('unlinked thread feedback', 'This thread link changed. Open the latest Lunal card to follow up.')
+      return
+    }
+
     if (binding) {
       if (binding.ownerId !== lunalUserId) {
         await replySafe('ownership feedback', 'This thread belongs to another Lunal task owner. Start your task in a new thread.')
         return
       }
-      if ((selected || request.contextPreview) && !followUpOnly) {
+      if ((selected || request.contextPreview || input.restartBindingId) && !followUpOnly) {
         await replySafe(
           'stale form feedback',
           'This thread became linked while the form was open. Reopen Ask Lunal or follow up with a mention.',
@@ -183,24 +173,48 @@ const runSlackRequest = async (
         await replySafe('missing chat feedback', 'This task or chat was removed. Send a new request to start a task in this thread.')
         return
       }
+      const current = await findSlackTaskBinding(installation.id, input)
+      if (current?.id !== binding.id || !current.activeThreadTs) {
+        await replySafe('unlinked thread feedback', 'This thread link changed. Mention Lunal again to continue.')
+        return
+      }
       if (await claim(request)) {
         const slackContext = selectedSlackContext(input)
-        await sendMessage(lunalUserId, binding.taskId, {
+        const outcome = await sendMessage(lunalUserId, binding.taskId, {
           chatId: chat.id,
           prompt,
           ...(slackContext && { slackContext }),
           access: 'confirm',
           steerId: request.id,
         })
-        const notice = input.hasAttachments
-          ? 'Follow-up sent to your Lunal task. Add follow-up files directly in Lunal.'
-          : 'Follow-up sent to your Lunal task.'
-        await replySafe('follow-up acknowledgement', notice)
+        const notice = outcome.steered ? 'Follow-up sent to the running agent.' : 'Follow-up started a new turn in the same Lunal chat.'
+        await replySafe('follow-up acknowledgement', input.hasAttachments ? `${notice} Add follow-up files directly in Lunal.` : notice)
+        if (!binding.cardTs && !binding.mutedAt) {
+          await syncSlackThreadCard(binding.taskId, { chatId: binding.chatId, create: true }).catch((error: unknown) =>
+            logSlackTaskFailure('thread card', request.id, error),
+          )
+        }
       }
       return
     }
-    if (followUpOnly) {
-      await replySafe('unlinked thread feedback', 'This thread is no longer linked. Start a new task from Slack.')
+    if (previousBinding && !input.restartBindingId) {
+      if (!request.choices) {
+        const saved = await prisma.slackTaskRequest.updateMany({
+          where: { id: request.id, reviewVersion: request.reviewVersion, claimedAt: null, expiresAt: { gt: new Date() } },
+          data: { input: { ...input, text: prompt, restartBindingId: previousBinding.id }, versions: { ...versions } },
+        })
+        if (saved.count) {
+          await replySafe('thread restart confirmation', 'This thread was disconnected. Start a new Lunal task here?', [
+            { action_id: 'lunal_choose_route', value: request.id, label: 'Review new task' },
+          ])
+        }
+      } else {
+        await replySafe('stale form feedback', 'This thread was disconnected. Mention Lunal to start a new task here.')
+      }
+      return
+    }
+    if (input.restartBindingId && (previousBinding?.id !== input.restartBindingId || !request.choices)) {
+      await replySafe('stale restart feedback', 'This thread link changed. Mention Lunal again to review a new task.')
       return
     }
 
@@ -298,10 +312,8 @@ const runSlackRequest = async (
 
     if (!(await claim(request))) return
     const taskId = `c${request.id.replaceAll('-', '').slice(0, 24)}`
-    const slackContext =
-      preview.context.messages.length || imported.attachments.length
-        ? { ...preview.context, ...(await slackThreadPermalink(input, authorization)) }
-        : undefined
+    const origin = await slackThreadPermalink(input, authorization)
+    const slackContext = preview.context.messages.length || imported.attachments.length ? { ...preview.context, ...origin } : undefined
     await createTask(
       lunalUserId,
       {
@@ -328,6 +340,9 @@ const runSlackRequest = async (
               installationId: installation.id,
               channelId: input.channelId,
               threadTs: input.rootTs,
+              activeThreadTs: input.rootTs,
+              slackOwnerUserId: input.userId,
+              sourceUrl: origin.threadUrl ?? origin.conversationUrl,
               ownerId: lunalUserId,
               taskId: id,
               chatId,
@@ -338,8 +353,8 @@ const runSlackRequest = async (
     )
 
     try {
-      const current = await checkCurrent()
-      await ackTask(current, input, taskId)
+      await checkCurrent()
+      await syncSlackThreadCard(taskId, { create: true })
     } catch (error) {
       logSlackTaskFailure('task acknowledgement', request.id, error)
       await reply('Your task was started. The thread update could not be sent. Open Lunal to follow the run.').catch(
@@ -399,7 +414,7 @@ const readSubmission = async (interaction: Extract<Interaction, { type: 'view_su
   if (new Set(fileIds).size !== fileIds.length || fileIds.some((id) => !preview?.files.some((file) => file.id === id))) {
     return { error: 'One or more selected files are no longer available. Reopen Ask Lunal.' } as const
   }
-  return { found, prompt, selection, followUp: choices.followUp, fileIds }
+  return { found, prompt, selection, followUp: choices.followUp, followUpBindingId: choices.followUpBindingId, fileIds }
 }
 
 export const slackTaskSubmissionError = async (interaction: Extract<Interaction, { type: 'view_submission' }>) =>
@@ -424,6 +439,38 @@ export const dispatchSlackTaskInteraction = async (interaction: Interaction) => 
   }
   if (interaction.type === 'block_actions') {
     const action = interaction.actions[0]
+    const channelId = interaction.container?.channel_id
+    const channel = interaction.channel?.id
+    if (channelId && channel && channelId !== channel) return
+    const controlScope = { ...scope, channelId: channelId ?? channel, cardTs: interaction.container?.message_ts }
+    switch (action.action_id) {
+      case 'lunal_follow_up': {
+        await openSlackTaskModal(interaction.trigger_id, scope, async () => {
+          const target = await slackThreadControlTarget(controlScope, action.value)
+          if (!target) return null
+          if ('denied' in target) return { notice: slackControlOwnerNotice }
+          if (!target.binding.activeThreadTs || target.version !== target.binding.controlVersion) {
+            return { notice: await refreshStaleSlackCard(target.binding) }
+          }
+          if (!target.authorization.canSteer) return { notice: 'Follow-up steering is disabled for this Slack channel.' }
+          const pending = await createSlackTaskRequest(
+            target.binding.installationId,
+            `follow-up:${hashSlackChallengeToken(interaction.trigger_id)}`,
+            target.input,
+          )
+          return pending && { id: pending.id, input: target.input, versions: target.authorization.versions, bindingId: target.binding.id }
+        })
+        return
+      }
+      case 'lunal_stop':
+      case 'lunal_mute':
+      case 'lunal_unmute':
+      case 'lunal_disconnect': {
+        const result = await applySlackThreadControl(controlScope, action.action_id, action.value)
+        if (result?.connection) await privateSlackReply(result.connection, result.input, result.text)
+        return
+      }
+    }
     if (action.action_id !== 'lunal_choose_route') {
       const { id, version } = parseSlackReviewReference(action.value)
       if (action.action_id === 'lunal_retry_context') {
@@ -461,7 +508,7 @@ export const dispatchSlackTaskInteraction = async (interaction: Interaction) => 
 
   const submission = await readSubmission(interaction)
   if (submission.found) {
-    const { found, prompt, selection, followUp, fileIds } = submission
-    await runSlackRequest(found.input, found.request, prompt, selection ?? undefined, followUp, fileIds)
+    const { found, prompt, selection, followUp, followUpBindingId, fileIds } = submission
+    await runSlackRequest(found.input, found.request, prompt, selection ?? undefined, followUp, fileIds, false, followUpBindingId)
   }
 }

@@ -38,6 +38,7 @@ import { environmentScriptsDone, runEnvironmentScripts } from './script-service.
 import { ensureGitLogin, freshenGitLogin } from './git-login.js'
 import { checkSandboxKey, createSandbox, destroySandbox, refreshSandbox, toSandboxDto } from './sandbox-service.js'
 import { deleteTaskSnapshots, restoreSnapshot, snapshotsEnabled } from './snapshot-service.js'
+import { refreshSlackThreadCard } from './slack-thread-card.js'
 import { setupOf } from './sandbox-setup.js'
 import { envFilesCurrent, noteFileVars, noteSharedVars, updateEnvFiles } from './sandbox-vars.js'
 import { toLayoutDto } from './task-layout.js'
@@ -146,7 +147,17 @@ export const taskRepos = (task: Pick<Task, 'repos' | 'repoFullName' | 'baseBranc
     : [{ fullName: task.repoFullName, baseBranch: task.baseBranch }]
 
 export const toTaskDto = (
-  task: TaskWithSandbox & { layout?: TaskLayout | null; chats: TaskChat[]; messages: (TaskMessage & { attachments?: AttachmentInfo[] })[] },
+  task: TaskWithSandbox & {
+    layout?: TaskLayout | null
+    chats: TaskChat[]
+    messages: (TaskMessage & { attachments?: AttachmentInfo[] })[]
+    slackBinding?: {
+      channelId: string
+      activeThreadTs: string | null
+      sourceUrl: string | null
+      installation: { slackTeamId: string }
+    } | null
+  },
 ) => ({
   ...toTaskSummary(task),
   baseBranch: task.baseBranch,
@@ -161,6 +172,14 @@ export const toTaskDto = (
   sandbox: task.sandbox ? toSandboxDto(task.sandbox) : null,
   /** What its page had open. */
   layout: toLayoutDto(task.layout),
+  slackOrigin: task.slackBinding
+    ? {
+        url:
+          task.slackBinding.sourceUrl ??
+          `https://slack.com/app_redirect?team=${task.slackBinding.installation.slackTeamId}&channel=${task.slackBinding.channelId}`,
+        connected: task.slackBinding.activeThreadTs !== null,
+      }
+    : null,
   chats: task.chats.map(toChatDto),
   messages: task.messages.map(toMessageDto),
 })
@@ -209,6 +228,9 @@ export const getAttachment = async (userId: string, taskId: string, attachmentId
 const TASK_INCLUDE = {
   sandbox: true,
   layout: true,
+  slackBinding: {
+    select: { channelId: true, activeThreadTs: true, sourceUrl: true, installation: { select: { slackTeamId: true } } },
+  },
   chats: { orderBy: { number: 'asc' } },
   messages: { orderBy: { createdAt: 'asc' }, include: { attachments: { select: ATTACHMENT_INFO, orderBy: { createdAt: 'asc' } } } },
 } satisfies Prisma.TaskInclude
@@ -631,6 +653,7 @@ const beginRun = async (
   })
   timeStart(reply.id, arrived)
   timeMark(reply.id, 'saved')
+  refreshSlackThreadCard(taskId, chatId)
   void runSetup(userId, taskId, chatId, reply.id, prompt, access)
 }
 
@@ -1044,21 +1067,31 @@ const endRun = (
   outcome: { status: 'DONE'; content: string } | { status: 'FAILED'; error: string; content?: string },
 ) =>
   prisma
-    .$transaction([
-      prisma.taskMessage.update({
-        where: { id: messageId },
+    .$transaction(async (tx) => {
+      const changed = await tx.taskMessage.updateMany({
+        where: { id: messageId, status: 'RUNNING' },
         data: { ...outcome, phase: null, durationMs: Date.now() - startedAt },
-      }),
-      prisma.taskChat.update({ where: { id: chatId }, data: { status: outcome.status === 'DONE' ? 'IDLE' : 'FAILED' } }),
-    ])
-    // Anyone still waiting for the reply's run to start: it won't now. Nor do messages held for that run.
-    .finally(() => {
+      })
+      if (!changed.count) return false
+      await tx.taskChat.update({ where: { id: chatId }, data: { status: outcome.status === 'DONE' ? 'IDLE' : 'FAILED' } })
+      return true
+    })
+    .then(async (ended) => {
+      dropHeldSteers(messageId)
+      if (!ended) {
+        const chat = await prisma.taskChat.findUnique({ where: { id: chatId }, select: { status: true } })
+        if (chat?.status !== 'RUNNING') closeAwaiting(chatId)
+        return
+      }
+      closeAwaiting(chatId)
+      await settleTask(taskId, outcome.status === 'DONE' ? 'IDLE' : 'FAILED')
+      refreshSlackThreadCard(taskId, chatId)
+    })
+    .catch(() => {
+      // The task or chat may have been deleted meanwhile.
       closeAwaiting(chatId)
       dropHeldSteers(messageId)
     })
-    .then(() => settleTask(taskId, outcome.status === 'DONE' ? 'IDLE' : 'FAILED'))
-    // The task or chat may have been deleted meanwhile.
-    .catch(() => {})
 
 /**
  * Called once on boot. Agent runs carry on in their sandboxes: they're picked
@@ -1102,16 +1135,18 @@ export const recoverInterruptedRuns = async () => {
 }
 
 /** Stops the chat's agent. A chat still getting its sandbox ready finishes that first. */
-export const stopChat = async (userId: string, taskId: string, chatId: string) => {
+export const stopChat = async (userId: string, taskId: string, chatId: string, expectedMessageId?: string) => {
   await findTask(userId, taskId)
   const chat = await findChat(taskId, chatId)
-  if (chat.status === 'RUNNING' && !(await stopAgentRun(chat.id))) {
+  if (chat.status !== 'RUNNING' && expectedMessageId) throw conflict('slack_run_changed', 'That run has already ended.')
+  if (chat.status === 'RUNNING' && !(await stopAgentRun(chat.id, expectedMessageId))) {
     // Still being set up: the reply ends now, and its agent never starts.
     const reply = await prisma.taskMessage.findFirst({
       where: { chatId, role: 'AGENT', status: 'RUNNING' },
       orderBy: { createdAt: 'desc' },
     })
-    if (reply) {
+    if (expectedMessageId && reply?.id !== expectedMessageId) throw conflict('slack_run_changed', 'That run has already ended.')
+    if (reply && !(expectedMessageId && (await stopAgentRun(chat.id, expectedMessageId)))) {
       stoppedSetups.add(reply.id)
       await endRun(taskId, chatId, reply.id, reply.createdAt.getTime(), { status: 'DONE', content: 'Stopped.' })
     }

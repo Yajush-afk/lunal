@@ -740,9 +740,9 @@ export const resumeAgentRun = async (input: {
 }
 
 /** Stops the chat's run. False when there's none. */
-export const stopAgentRun = async (chatId: string) => {
+export const stopAgentRun = async (chatId: string, expectedMessageId?: string) => {
   const run = liveRunForChat(chatId)
-  if (!run) return false
+  if (!run || (expectedMessageId && run.messageId !== expectedMessageId)) return false
   notifyDaemon(run.sandboxId, 'agent.input', { chatId, input: { type: 'stop', runId: run.runId } })
   // Ended here at once, not when the agent gets round to it: what it sends while it winds down is dropped.
   await apply(run, { type: 'run.end', runId: run.runId, at: Date.now(), result: 'stopped' })

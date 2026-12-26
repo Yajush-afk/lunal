@@ -73,7 +73,7 @@ Update the Slack app manifest to register **Ask Lunal** and its Interactivity Re
 - Invite Lunal to an internal channel and enable it in Lunal's Slack settings. Each requester links their identity with `/lunal link`, connects an agent and sandbox provider, and grants GitHub access to their environment's repositories.
 - Mention `@Lunal`, choose **Ask Lunal** from a message menu, or DM the bot if workspace policy permits it. The owner can follow up in the linked thread. For an explicit environment override in a mention or DM, put `env="My Environment"` before the prompt.
 - Lunal resolves an explicit environment first, then the channel mapping, then the requester's personal default. It skips saved defaults the requester cannot use and asks when routing is still ambiguous or an explicit override is unavailable. A channel default gives nobody access to another user's environment or agent credential.
-- The first Slack reply links to the Lunal task. Run controls and subsequent delivery features are covered by #63–#66.
+- The first Slack reply links to the Lunal task. Thread controls are described below. Approval handoff, result cards, and durable delivery are covered by #64–#66.
 
 `SlackTaskRequest` accepts submissions for 15 minutes and stores the initiating input and opaque menu mapping. An atomic claim protects processing, and the request ID identifies the reserved task before provisioning. Expired receipts and their input are removed on subsequent traffic for the same installation after a 24-hour deduplication window. `SlackTaskBinding` maps the installation, channel and root timestamp to the task, chat and owner. A task and its binding commit together before sandbox setup. Inbound follow-ups require that same owner and current workspace policy. Replay protection covers duplicate interactions and parallel starts. Durable recovery and outbound retries are tracked in #66.
 
@@ -96,3 +96,18 @@ Install the development app in a test workspace. Invite it to a private test cha
 2. Repeat with thread context disabled, and with a missing history scope. Check the private omission notice and confirm the task starts only after continuing. Repeat with a deleted message or a file larger than 5 MB.
 3. With an omission review open, change the applicable policy or unlink the requester. Verify the pending action cannot create a task. Test another user clicking a continuation action and a repeated click by the original requester.
 4. Delete the task and verify its attachments and quoted context are removed from Lunal.
+
+
+## 8. Continue and control a task in its Slack thread
+
+- The status card's **Follow up** button opens a prompt for the bound chat. An owner can also mention Lunal in that thread or reply in its bot DM. Lunal reports whether the message went to the current run or started a new turn in the same chat.
+- **Stop** requests cancellation of the run shown on the card. **Mute** pauses automatic Slack updates and still allows follow-ups. **Unmute** shows the current status. **Disconnect** ends the thread link and leaves the old task and its Slack origin in Lunal.
+- Mention Lunal after disconnect to get a private confirmation. Starting again creates a separate task. Context and file selection, when enabled, are reviewed for the new task.
+- Only the linked task owner can use these controls, subject to current workspace and channel policy. The channel’s steering toggle governs follow-ups. Owners can still stop, mute, unmute, or disconnect when steering is off. The thread card shows status and a task link. The transcript, file contents, agent output and other chats stay in Lunal.
+- Existing thread bindings keep working after migration. The next accepted follow-up can add a card to a thread that started before controls were available. Delivery is best-effort while the app is running. Restart recovery for Slack delivery and durable retries are tracked in #66.
+
+### Thread control smoke test
+
+Start a task in an enabled test channel, send a follow-up from Lunal and another from the card, and verify both reach the same chat. Ask another linked user to click **Mute** and confirm the card stays active. Start a second chat in the task and verify it doesn't change the original Slack card. Mute the bound thread, stop its running turn, and confirm unmute restores the stopped state. Disconnect and mention Lunal again. Confirm a new task is only created after accepting the private prompt, while the original task and its backlink stay available.
+
+During a rolling upgrade the database activates new bindings written by older core processes. A disconnected row keeps its original Slack root for history and uses an inert key for the legacy lookup. After a disconnect and restart, the original unique index remains valid. Older binaries only provide their original Slack behavior. Enable the Slack integration after all webhook workers are running the new binaries.

@@ -40,6 +40,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 - Signing out, or deleting your account, takes you to the website.
 - Blaxel sandboxes stay awake for as long as they were last asked to.
 - Slack tasks can include permitted thread messages and files you select, with a private review when context is missing.
+- Slack task owners can follow up, stop the current run, mute updates, or disconnect from the task’s status card.
 - Previews preserve the original size of cached pages and return exactly the bytes requested for part of a page.
 
 ## web 0.1.0-beta.33 - 2026-12-24
