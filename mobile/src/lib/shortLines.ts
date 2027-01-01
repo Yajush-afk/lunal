@@ -34,6 +34,7 @@ const SHORT: Record<string, string> = {
   langsmith: 'Stops when idle, keeps its memory',
   maritime: 'Billed per second',
   modal: 'Fast containers, with GPUs',
+  promigence: 'Saved Linux environments',
   morph: 'Branches in under a second',
   northflank: 'Runs in your own project',
   sprites: 'By Fly.io, with a 100 GB disk',

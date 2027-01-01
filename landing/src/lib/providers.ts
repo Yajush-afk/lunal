@@ -25,6 +25,7 @@ export const providers = [
   'Modal',
   'Morph',
   'Northflank',
+  'Promigence',
   'Sprites',
   'Superserve',
   'Tensorlake',

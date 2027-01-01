@@ -9,6 +9,8 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 
 ## Unreleased
 
+- New sandbox provider: Promigence, with saved environments, account-aware sizes and recovery through Lunal backups before its fixed session deadline.
+
 - New sandbox provider: Cubicle. Its sandboxes are virtual machines in Europe with Docker inside, which pause with their memory when idle and resume on use. Sizes your plan doesn't include are locked.
 - `lunal-cli login`: Ctrl-C now always cleans up and exits.
 - Replace All edits only the files you confirm and shows which ones it couldn't save. Bulk Git actions handle the selected paths in batches.

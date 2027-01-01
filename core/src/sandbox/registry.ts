@@ -1,3 +1,4 @@
+import { promigenceProvider } from './providers/promigence.js'
 import { blaxelProvider } from './providers/blaxel.js'
 import { cubicleProvider } from './providers/cubicle.js'
 import { daytonaProvider } from './providers/daytona.js'
@@ -49,6 +50,7 @@ const providers: SandboxProvider[] = [
   modalProvider,
   morphProvider,
   northflankProvider,
+  promigenceProvider,
   spritesProvider,
   superserveProvider,
   tensorlakeProvider,

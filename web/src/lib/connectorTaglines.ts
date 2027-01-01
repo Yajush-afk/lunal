@@ -35,6 +35,7 @@ export const CONNECTOR_TAGLINES: Record<string, string> = {
   langsmith: 'Persistent microVMs',
   maritime: 'Linux, billed per second',
   modal: 'Containers, GPUs too',
+  promigence: 'Verified Linux environments',
   morph: 'VMs that branch quickly',
   northflank: 'Runs in your own project',
   sprites: 'Fly.io’s Linux machines',
