@@ -15,11 +15,14 @@ const state = vi.hoisted(() => ({
   /** Holds the message's saves until let go. */
   saving: null as Promise<void> | null,
   daemon: [] as { method: string; params: Record<string, any>; held: boolean }[],
-  follow: null as null | { onEvent: (name: string, data: unknown) => void },
+  follow: null as null | { onEvent: (name: string, data: unknown) => void; onDisconnect: () => void },
   /** Whether the sandbox's daemon is connected, and what waking it waits for. */
   connected: true,
   waking: null as Promise<void> | null,
   wakes: 0,
+  /** What starting the agent answers, in turn; then it just starts. */
+  starts: [] as Error[],
+  starting: null as Promise<void> | null,
 }))
 
 vi.mock('../src/lib/prisma.js', () => {
@@ -86,6 +89,9 @@ vi.mock('../src/services/daemon-service.js', () => ({
   callSandbox: async (_user: string, _id: string, method: string, params: Record<string, any>, options?: { held?: unknown }) => {
     state.daemon.push({ method, params, held: !!options?.held })
     if (method === 'exec') return { exitCode: 0, stdout: '', stderr: '' }
+    const refused = method === 'agent.start' && state.starts.shift()
+    if (refused) throw refused
+    if (method === 'agent.start') await state.starting
     return method === 'agent.steer' ? { taken: true } : { started: true }
   },
 }))
@@ -123,6 +129,8 @@ const startSandbox = vi.hoisted(() => vi.fn())
 vi.mock('../src/services/start-sandbox.js', () => ({ startSandbox, cloneWork: vi.fn(), writeEnvFiles: vi.fn() }))
 vi.mock('../src/services/push-service.js', () => ({ notifyRunEnded: async () => {} }))
 
+const { callDaemon } = await import('../src/services/daemon-gateway.ts')
+const { HttpError } = await import('../src/lib/http-error.ts')
 const { prepareMessage, sendMessage } = await import('../src/services/task-service.ts')
 const licensed = { selfHostLicensedAt: new Date(), studentUntil: null } as never
 
@@ -162,6 +170,8 @@ beforeEach(() => {
   state.connected = true
   state.waking = null
   state.wakes = 0
+  state.starts = []
+  state.starting = null
   startSandbox.mockReset()
 })
 
@@ -203,6 +213,29 @@ describe('a follow-up in a sandbox that’s up', () => {
     await settle()
     expect(ops('taskChat.update').map(({ args }) => args.data)).toContainEqual({ model: 'haiku' })
     expect(started()[0]!.params.prompt.model).toBe('haiku')
+  })
+
+  test('that got through before a pause cut off its answer is running, not failed', async () => {
+    state.starts = [new HttpError(502, 'daemon_exists', 'That run already started.')]
+    await sendMessage('u', 't', { prompt: 'a', chatId: state.chat.id as string }, licensed)
+    await settle()
+    expect(started()).toHaveLength(1)
+    expect(ops('taskMessage.updateMany').filter(({ args }) => args.data.status === 'FAILED')).toEqual([])
+  })
+
+  test('whose sandbox turns out to be paused isn’t given up when its daemon is back before the agent has it', async () => {
+    const waking = Promise.withResolvers<void>()
+    state.starting = waking.promise
+    vi.mocked(callDaemon).mockClear()
+    await sendMessage('u', 't', { prompt: 'a', chatId: state.chat.id as string }, licensed)
+    await settle()
+    // The dead connection was dropped. Asked for the run now, the daemon would say there's none.
+    state.follow!.onDisconnect()
+    await settle()
+    expect(callDaemon).not.toHaveBeenCalled()
+    waking.resolve()
+    await settle()
+    expect(vi.mocked(callDaemon).mock.calls.map(([, method]) => method)).toEqual(['agent.replay'])
   })
 
   test('that can’t be saved starts nothing, and lets the chat go', async () => {

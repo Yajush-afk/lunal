@@ -1,9 +1,21 @@
 import type { Sandbox, Task } from '../generated/prisma/client.js'
 import { HttpError } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
+import { getProvider, listProviders } from '../sandbox/registry.js'
+import type { PausedFor } from '../sandbox/types.js'
 import { requireProvider } from './credential-service.js'
 import { sandboxRepos } from './repo-service.js'
-import { ACTIVE_STATUSES, destroyOnProvider, isSandboxBusy, pauseOnProvider, refreshSandbox, SETTING_LIMITS } from './sandbox-service.js'
+import {
+  ACTIVE_STATUSES,
+  destroyOnProvider,
+  isSandboxBusy,
+  pauseOnProvider,
+  providerCall,
+  refreshSandbox,
+  resolveLive,
+  SETTING_LIMITS,
+  stillUnused,
+} from './sandbox-service.js'
 import { pruneSnapshots, snapshotSandbox, snapshotsEnabled } from './snapshot-service.js'
 import { sweepSpares } from './spare-sandboxes.js'
 import { captureTerminals } from './terminal-resume.js'
@@ -16,6 +28,8 @@ import { Prisma } from '../generated/prisma/client.js'
  * work and agent sessions are saved first and come back with its next
  * message; a sandbox whose save fails is kept and tried again next sweep.
  * Without R2, one with an empty project is kept: the project is nowhere else.
+ * Until then a paused one is kept even where its provider deletes those after
+ * a time of its own: it's paused again before that.
  */
 
 const MINUTE_MS = 60_000
@@ -108,10 +122,14 @@ export const retireIdleSandboxes = async () => {
         continue
       }
       if (!snapshotsEnabled || !sandbox.repoPath) continue
+      // The ones before it took a while: used since the list was read, it isn't idle any more.
+      if (!(await stillUnused(sandbox))) continue
       const task = await prisma.task.findFirst({ where: { sandboxId: sandbox.id } })
       await saveAndDelete(sandbox, task)
     } catch (error) {
       console.warn('[sandbox] idle pause failed, keeping', sandbox.id, reason(error))
+      // Lunal's own pause doesn't count as use: if it was used, that was a call that waited for the pause.
+      if (provider.pause) continue
       // Trying woke it; that isn't use, so the next pass tries again.
       await prisma.sandbox.update({ where: { id: sandbox.id }, data: { lastActiveAt: sandbox.lastActiveAt } }).catch(() => {})
     }
@@ -191,6 +209,8 @@ export const deleteStaleSandboxes = async () => {
     if (sandbox.lastActiveAt.getTime() > Date.now() - user.sandboxDeleteDays * DAY_MS) continue
     if (isSandboxBusy(sandbox.id)) continue
     if (!snapshotsEnabled && sandboxRepos(sandbox).some((repo) => repo.local)) continue
+    // Deleting the ones before it took a while: used since the list was read, it stays.
+    if (!(await stillUnused(sandbox))) continue
     const task = await prisma.task.findFirst({ where: { sandboxId: sandbox.id } })
     try {
       if ((await saveAndDelete(sandbox, task)).deleted) deleted++
@@ -201,6 +221,78 @@ export const deleteStaleSandboxes = async () => {
     }
   }
   if (deleted) console.log(`[sandbox] deleted ${deleted} unused sandbox(es)`)
+}
+
+const RENEW_EVERY_MS = 5 * MINUTE_MS
+/** How long a renewal keeps it up at least. Should Lunal stop halfway, the provider's own timer pauses it: on Luxor, after what it had left before. */
+const RENEW_AWAKE_MS = 2 * MINUTE_MS
+
+/** Halfway to when it's deleted: that leaves days to try again, or for Lunal to be down. */
+const renewAt = ({ from, until }: PausedFor) => new Date((from.getTime() + until.getTime()) / 2)
+
+/**
+ * Pauses a paused sandbox again if its provider deletes it soon, or else notes
+ * when it has to be. Whether it did. One that can't be is tried again by the
+ * next pass, which also finds out if it was left up.
+ */
+const renewPause = async (sandbox: Sandbox) => {
+  const { provider, externalId, credentials, context } = await resolveLive(sandbox.userId, sandbox.id, sandbox)
+  const paused = await providerCall(context, () => provider.pausedFor!(credentials, externalId))
+  if (!paused) {
+    // Woken outside Lunal, or by a renewal that didn't finish: marked running, so the idle pass pauses it.
+    await refreshSandbox(sandbox.userId, sandbox.id)
+    return false
+  }
+  const pauseRenewAt = renewAt(paused)
+  if (pauseRenewAt.getTime() <= Date.now()) return pauseOnProvider(sandbox.userId, sandbox, RENEW_AWAKE_MS)
+  await prisma.sandbox.update({ where: { id: sandbox.id }, data: { pauseRenewAt } })
+  return false
+}
+
+/**
+ * Paused sandboxes on a provider that deletes them after a time of its own
+ * (Luxor: 7 days), which may come before their owner's `sandboxDeleteDays`, or
+ * before their work is saved: paused again ahead of it, memory and all, as
+ * often as it takes. The provider is asked about each once per pause or so, not
+ * every pass.
+ */
+export const renewPausedSandboxes = async () => {
+  const startedAt = Date.now()
+  const candidates = await prisma.sandbox.findMany({
+    where: {
+      status: 'STOPPED',
+      provider: {
+        in: listProviders()
+          .map(({ id }) => id)
+          .filter((id) => getProvider(id)?.pausedFor),
+      },
+      credential: { status: 'VALID' },
+      OR: [{ pauseRenewAt: null }, { pauseRenewAt: { lte: new Date(startedAt) } }],
+    },
+    orderBy: { pauseRenewAt: { sort: 'asc', nulls: 'first' } },
+    take: 500,
+  })
+
+  // One at a time per key, so it takes little of an account's limits; a slow one leaves the rest for the next pass.
+  let renewed = 0
+  const keys = [...new Set(candidates.map((sandbox) => sandbox.credentialId))]
+  await Promise.all(
+    keys.map(async (key) => {
+      for (const sandbox of candidates.filter(({ credentialId }) => credentialId === key)) {
+        if (Date.now() - startedAt > RENEW_EVERY_MS) return
+        try {
+          if (await renewPause(sandbox)) renewed++
+        } catch (error) {
+          console.warn('[sandbox] pause not renewed', sandbox.id, reason(error))
+          // Still due, but behind the others: ones that keep failing slowly would take up every pass.
+          await prisma.sandbox
+            .updateMany({ where: { id: sandbox.id, status: 'STOPPED' }, data: { pauseRenewAt: new Date() } })
+            .catch(() => {})
+        }
+      }
+    }),
+  )
+  if (renewed) console.log(`[sandbox] renewed ${renewed} paused sandbox(es)`)
 }
 
 /** Runs `job` now and then every `everyMs`, never two at once. */
@@ -221,11 +313,15 @@ const every = (name: string, everyMs: number, job: () => Promise<void>) => {
   return setInterval(() => void run(), everyMs).unref()
 }
 
-/** Checks for paused, idle and soon-to-end sandboxes every minute, and deletes unused ones hourly. */
+/**
+ * Checks for paused, idle and soon-to-end sandboxes every minute, renews paused
+ * sandboxes in time, and deletes unused ones hourly.
+ */
 export const startSandboxSweeper = () => {
   every('pause check', PAUSE_CHECK_EVERY_MS, markPausedSandboxes)
   every('idle pass', PAUSE_CHECK_EVERY_MS, retireIdleSandboxes)
   every('expiry pass', PAUSE_CHECK_EVERY_MS, saveExpiringSandboxes)
   every('spares', PAUSE_CHECK_EVERY_MS, sweepSpares)
+  every('pause renewal', RENEW_EVERY_MS, renewPausedSandboxes)
   every('sweep', SWEEP_EVERY_MS, deleteStaleSandboxes)
 }

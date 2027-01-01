@@ -22,6 +22,11 @@ const RETRY_MAX_MS = 30_000
 const STABLE_MS = 30_000
 /** Missed pongs before the link counts as dead. */
 const MISSED_PONGS = 2
+/** How often to look whether the sandbox was paused, and how far the clock has to jump to say so. */
+const PAUSE_CHECK_MS = 1000
+const PAUSE_JUMP_MS = 300
+/** How long core has to answer after a pause before the link counts as dead. */
+const PAUSE_PONG_MS = 2000
 
 type State = 'idle' | 'connecting' | 'ready' | 'stopped'
 
@@ -44,6 +49,7 @@ export class Connection {
   private attempt = 0
   private timers = new Set<ReturnType<typeof setTimeout>>()
   private heartbeat: ReturnType<typeof setInterval> | null = null
+  private pauseCheck: ReturnType<typeof setInterval> | null = null
   private lastPongAt = 0
   private sandboxId: string | null = null
 
@@ -197,6 +203,23 @@ export class Connection {
       }
       this.send({ type: 'ping', at: Date.now() })
     }, interval)
+
+    // A paused sandbox wakes with the time moved on but its uptime not (a slow machine moves both). Its link is
+    // likely dead and core is waiting for a new one, so it's tried now instead of at the next heartbeats.
+    const sinceBoot = () => Date.now() - performance.now()
+    let before = sinceBoot()
+    this.pauseCheck = setInterval(() => {
+      const jump = sinceBoot() - before
+      before += jump
+      if (this.socket !== socket || jump < PAUSE_JUMP_MS) return
+      const askedAt = Date.now()
+      this.send({ type: 'ping', at: askedAt })
+      this.after(PAUSE_PONG_MS, () => {
+        if (this.socket !== socket || this.lastPongAt >= askedAt) return
+        log.warn('the sandbox was paused, and its connection with it')
+        this.abandon(socket, CloseCode.HeartbeatTimeout, 'no pong')
+      })
+    }, PAUSE_CHECK_MS)
   }
 
   private async answer(socket: WebSocket, request: RequestMessage) {
@@ -275,5 +298,7 @@ export class Connection {
     this.timers.clear()
     if (this.heartbeat) clearInterval(this.heartbeat)
     this.heartbeat = null
+    if (this.pauseCheck) clearInterval(this.pauseCheck)
+    this.pauseCheck = null
   }
 }

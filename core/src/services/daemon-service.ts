@@ -7,10 +7,10 @@ import { daemonToken } from '../lib/crypto.js'
 import { HttpError } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
 import { daemonManifest } from './daemon-binary.js'
-import { callDaemon, daemonStatus, daemonWasPaused, waitForDaemon } from './daemon-gateway.js'
+import { callDaemon, daemonSeenAt, daemonStatus, daemonWasPaused, waitForDaemon } from './daemon-gateway.js'
 import { bumpTokenVersion, currentTokenVersion } from './sandbox-tokens.js'
 import { renewGitLogin } from './git-login.js'
-import { execOnProvider, withSandboxAwake, type HeldSandbox } from './sandbox-service.js'
+import { checkQuietSandbox, execOnProvider, withSandboxAwake, type HeldSandbox } from './sandbox-service.js'
 
 /*
  * Gets a sandbox's daemon running and connected. Core starts it with one
@@ -305,12 +305,30 @@ export const ensureDaemon = (userId: string, sandboxId: string) => {
   return job
 }
 
+/** A call without an answer for this long: the daemon is asked if it's still there. */
+const NO_ANSWER_MS = 3_000
+/** And gets this long to say anything at all. */
+const PING_TIMEOUT_MS = 2_000
+/**
+ * Calls sent again when a pause cut them off. It may have got through just
+ * before, or still arrive when the sandbox resumes, so only ones that do no
+ * harm twice: the daemon turns away a run it already has.
+ */
+const SAFE_TWICE: ReadonlySet<DaemonMethod> = new Set<DaemonMethod>(['agent.start', 'fs.list', 'fs.read'])
+
+/** For a call that gets no answer: a busy daemon still answers this; a silent one's sandbox may have been paused. */
+const checkSilent = async (userId: string, sandboxId: string) => {
+  const askedAt = Date.now()
+  await callDaemon(sandboxId, 'health', undefined, { timeoutMs: PING_TIMEOUT_MS }).catch(() => {})
+  if (daemonStatus(sandboxId).connected && daemonSeenAt(sandboxId) < askedAt) await checkQuietSandbox(userId, sandboxId)
+}
+
 /**
  * Calls a method on the sandbox's daemon, connecting it first if needed.
  * Keeps a sandbox that pauses when idle awake while it runs. `held`: the
  * sandbox as a run holds it, so nothing is read from the database first.
  */
-export const callSandbox = <M extends DaemonMethod>(
+export const callSandbox = async <M extends DaemonMethod>(
   userId: string,
   sandboxId: string,
   method: M,
@@ -320,7 +338,14 @@ export const callSandbox = <M extends DaemonMethod>(
   const timeoutMs = options.timeoutMs ?? 30_000
   const call = async () => {
     await ensureDaemon(userId, sandboxId)
-    return callDaemon(sandboxId, method, params, { timeoutMs })
+    const silent = setTimeout(() => void checkSilent(userId, sandboxId).catch(() => {}), NO_ANSWER_MS)
+    return callDaemon(sandboxId, method, params, { timeoutMs }).finally(() => clearTimeout(silent))
   }
-  return options.held ? options.held.awake(timeoutMs, call) : withSandboxAwake(userId, sandboxId, timeoutMs, call)
+  const run = () => (options.held ? options.held.awake(timeoutMs, call) : withSandboxAwake(userId, sandboxId, timeoutMs, call))
+  try {
+    return await run()
+  } catch (error) {
+    if (!(error instanceof HttpError && error.code === 'sandbox_paused' && SAFE_TWICE.has(method))) throw error
+    return run()
+  }
 }

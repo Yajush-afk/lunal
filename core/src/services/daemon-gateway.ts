@@ -193,11 +193,7 @@ const accept = (socket: WebSocket) => {
   socket.on('close', () => {
     clearTimeout(helloTimer)
     if (!connection) return
-    for (const pending of connection.pending.values()) {
-      clearTimeout(pending.timer)
-      pending.reject(new HttpError(503, 'daemon_disconnected', 'The sandbox disconnected.'))
-    }
-    connection.pending.clear()
+    failPending(connection, new HttpError(503, 'daemon_disconnected', 'The sandbox disconnected.'))
     if (connections.get(connection.sandboxId) === connection) {
       connections.delete(connection.sandboxId)
       console.log('[daemon] disconnected', connection.sandboxId)
@@ -260,7 +256,11 @@ const greet = async (
   }
   connections.set(sandboxId, connection)
   reconnectingAfterPause.delete(sandboxId)
-  previous?.socket.close(CloseCode.Replaced, 'another daemon connected')
+  if (previous) {
+    // No answer comes over the old one any more, and after a pause it may not even close: what waits on it can go over this one.
+    failPending(previous, new HttpError(503, 'sandbox_paused', 'The sandbox reconnected before it answered. Try again.'))
+    previous.socket.close(CloseCode.Replaced, 'another daemon connected')
+  }
   send(socket, {
     type: 'welcome',
     sandboxId,
@@ -275,6 +275,15 @@ const greet = async (
   return connection
 }
 
+/** Ends the calls still waiting for an answer over this connection. */
+const failPending = ({ pending }: DaemonConnection, error: HttpError) => {
+  for (const call of pending.values()) {
+    clearTimeout(call.timer)
+    call.reject(error)
+  }
+  pending.clear()
+}
+
 const daemonError = (error: DaemonError) => new HttpError(502, `daemon_${error.code}`, error.message)
 
 /** Whether the sandbox's daemon is connected, and which version it runs. */
@@ -284,6 +293,9 @@ export const daemonStatus = (sandboxId: string) => {
     ? { connected: true as const, version: connection.version, connectedAt: connection.connectedAt, terminalPort: connection.terminalPort }
     : { connected: false as const }
 }
+
+/** When the sandbox's connected daemon was last heard from; 0 when none is connected. */
+export const daemonSeenAt = (sandboxId: string) => connections.get(sandboxId)?.lastSeenAt ?? 0
 
 /**
  * The token version the sandbox's connected daemon holds (null: a legacy
@@ -384,20 +396,31 @@ export const onDaemonEvent = (event: DaemonEvent, listener: (sandboxId: string, 
 /** Drops the sandbox's daemon, if connected: its sandbox has ended, or its tokens were revoked. The daemon exits. */
 export const disconnectDaemon = (sandboxId: string, reason = 'sandbox ended') => {
   reconnectingAfterPause.delete(sandboxId)
-  connections.get(sandboxId)?.socket.close(CloseCode.Unauthorized, reason)
+  const connection = connections.get(sandboxId)
+  if (connection) {
+    // At once: a machine that's gone never answers the close.
+    failPending(connection, new HttpError(503, 'daemon_disconnected', 'The sandbox disconnected.'))
+    connection.socket.close(CloseCode.Unauthorized, reason)
+  }
   closeLinks(sandboxId)
 }
 
 const reconnectingAfterPause = new Set<string>()
 export const daemonWasPaused = (sandboxId: string) => reconnectingAfterPause.has(sandboxId)
 
-/** A provider can freeze the VM before its sockets close. Drop that connection without retiring the daemon. */
-export const disconnectPausedDaemon = (sandboxId: string, connectedAt: Date) => {
+/**
+ * A provider can freeze the VM before its sockets close. Drop the connection
+ * it had then without retiring the daemon; one made since (it's up again) stays.
+ */
+export const disconnectPausedDaemon = (sandboxId: string, before: ReturnType<typeof daemonStatus>) => {
   const connection = connections.get(sandboxId)
-  if (connection && connection.connectedAt !== connectedAt) return
-  reconnectingAfterPause.add(sandboxId)
-  connections.delete(sandboxId)
-  connection?.socket.terminate()
+  if (connection && !(before.connected && connection.connectedAt === before.connectedAt)) return
+  if (connection) {
+    reconnectingAfterPause.add(sandboxId)
+    connections.delete(sandboxId)
+    failPending(connection, new HttpError(503, 'sandbox_paused', 'The sandbox was paused. Try again.'))
+    connection.socket.terminate()
+  }
   closeLinks(sandboxId)
 }
 
