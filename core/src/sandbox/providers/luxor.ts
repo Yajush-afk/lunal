@@ -8,12 +8,14 @@ import {
   PermissionDeniedError,
   QuotaExceededError,
   RateLimitedError,
+  ResumeWaitTimeoutError,
   SessionNotFoundError,
   SessionTerminatedError,
   SnapshotNotFoundError,
   UnauthorizedError,
   UnavailableError,
   CapacityUnavailableError,
+  WaitReadyFailedError,
   stderrText,
   stdoutText,
   type SessionState,
@@ -49,6 +51,8 @@ const DAY_MS = 24 * 60 * 60 * 1000
  */
 const RUNNER = 'if [ ! -e /etc/luxor/image-runtime.json ] && command -v bash >/dev/null 2>&1; then exec bash -lc "$1"; fi; exec sh -c "$1"'
 
+const isGone = (error: unknown) => error instanceof SessionNotFoundError || error instanceof SessionTerminatedError
+
 const classify = (error: unknown) => {
   if (
     error instanceof UnauthorizedError ||
@@ -57,10 +61,10 @@ const classify = (error: unknown) => {
     error instanceof PermissionDeniedError
   )
     return 'auth'
-  if (error instanceof SessionNotFoundError || error instanceof SnapshotNotFoundError) return 'not_found'
+  if (isGone(error) || error instanceof SnapshotNotFoundError) return 'not_found'
   if (error instanceof RateLimitedError) return 'rate_limited'
   if (error instanceof QuotaExceededError) return 'quota_exceeded'
-  if (error instanceof CommandTimeoutError) return 'timeout'
+  if (error instanceof CommandTimeoutError || error instanceof ResumeWaitTimeoutError) return 'timeout'
   if (error instanceof InvalidArgumentError || error instanceof InvalidResourceConfigError) return 'invalid_request'
   if (error instanceof UnavailableError || error instanceof CapacityUnavailableError) return 'unavailable'
   return undefined
@@ -77,7 +81,22 @@ const call = <T>(credentials: Credentials, fn: (client: InstanceType<typeof Luxo
     }
   })
 
-const isGone = (error: unknown) => error instanceof SessionNotFoundError || error instanceof SessionTerminatedError
+/** A failed wait can still leave a sandbox in the account, without an ID in Lunal. */
+const handleCreateFailure = async (error: unknown): Promise<never> => {
+  if (error instanceof WaitReadyFailedError) {
+    await error.session.closeIfOpen().catch(() => {})
+    throw new ProviderError('timeout', 'Luxor took too long to start the sandbox.', ID, error)
+  }
+  if (error instanceof QuotaExceededError && /\bconcurren(?:t|cy)\b|\bmax_concurrent_\w+/i.test(error.message)) {
+    // Shared size detection reads the original error text if we pass it as a cause.
+    throw new ProviderError(
+      'quota_exceeded',
+      'Your Luxor workspace has reached its concurrency limit. Try again when another sandbox stops.',
+      ID,
+    )
+  }
+  throw error
+}
 
 const toState = (state: SessionState): SandboxState => {
   switch (state) {
@@ -131,18 +150,20 @@ export const luxorProvider: SandboxProvider = {
   create: (credentials, input) =>
     call(credentials, async (client) => {
       const size = sizeOptions().find((option) => option.id === (input.size ?? 'xsmall'))!
-      const session = await client.create({
-        name: `lunal-${input.sandboxId.toLowerCase()}`,
-        cpuCores: size.cpus,
-        memoryMb: size.memoryGB * 1024,
-        // A snapshot brings its own disk; an image has to fit, and coding agents clone and install.
-        ...(input.snapshot ? {} : { diskSizeGb: 20 }),
-        env: input.env,
-        metadata: input.labels,
-        tags: tagsOf(input.labels),
-        maxDurationMs: Math.min(input.timeoutMs, DAY_MS),
-        ...(input.snapshot ? { snapshotId: input.snapshot } : input.template ? { containerImage: input.template } : {}),
-      })
+      const session = await client
+        .create({
+          name: `lunal-${input.sandboxId.toLowerCase()}`,
+          cpuCores: size.cpus,
+          memoryMb: size.memoryGB * 1024,
+          // A snapshot brings its own disk; an image has to fit, and coding agents clone and install.
+          ...(input.snapshot ? {} : { diskSizeGb: 20 }),
+          env: input.env,
+          metadata: input.labels,
+          tags: tagsOf(input.labels),
+          maxDurationMs: Math.min(input.timeoutMs, DAY_MS),
+          ...(input.snapshot ? { snapshotId: input.snapshot } : input.template ? { containerImage: input.template } : {}),
+        })
+        .catch(handleCreateFailure)
       // Workspaces without bought credits only reach an allowlist; the daemon can't dial Lunal from there.
       if (session.networkMode === 'RESTRICTED') {
         await session.closeIfOpen().catch(() => {})
@@ -183,8 +204,14 @@ export const luxorProvider: SandboxProvider = {
     call(credentials, async (client) => {
       const session = await client.get(externalId)
       if (session.state === 'PAUSED' || session.state === 'PAUSING' || session.state === 'USER_SHUTDOWN') {
-        await session.resume()
+        await session.resume().catch((error: unknown) => {
+          if (!(error instanceof ResumeWaitTimeoutError)) throw error
+          // The SDK's wait ended, but the original resume can still complete.
+          return session.waitResumed()
+        })
         await session.refresh()
+      } else if (session.state === 'RESUMING') {
+        await session.waitResumed()
       }
       const missing = Date.now() + timeoutMs - session.timeoutAt.getTime()
       if (missing > 0) await session.extend(Math.min(missing, DAY_MS))
