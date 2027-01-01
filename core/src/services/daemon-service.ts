@@ -1,4 +1,4 @@
-import { DAEMON_TERMINAL_PORT, type DaemonMethod, type DaemonMethods } from '@lunal/shared'
+import { DAEMON_TERMINAL_PORT, HEARTBEAT_MS, type DaemonMethod, type DaemonMethods } from '@lunal/shared'
 import { LIGHT_DESKTOP } from './windows-desktop.js'
 import { desktopAuthorization } from './desktop-access.js'
 import { AUTHORIZATION_VAR, SCREEN_SETUP, SCREEN_SETUP_TIMEOUT_MS, startScreen } from './windows-screen.js'
@@ -7,7 +7,7 @@ import { daemonToken } from '../lib/crypto.js'
 import { HttpError } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
 import { daemonManifest } from './daemon-binary.js'
-import { callDaemon, daemonStatus, waitForDaemon } from './daemon-gateway.js'
+import { callDaemon, daemonStatus, daemonWasPaused, waitForDaemon } from './daemon-gateway.js'
 import { bumpTokenVersion, currentTokenVersion } from './sandbox-tokens.js'
 import { renewGitLogin } from './git-login.js'
 import { execOnProvider, withSandboxAwake, type HeldSandbox } from './sandbox-service.js'
@@ -31,6 +31,8 @@ const LOG = DAEMON_LOG
 export const INSTALL_DIR = '$HOME/.lunal/bin'
 /** A daemon already running (a resumed sandbox) gets this long to reconnect on its own. */
 const RECONNECT_GRACE_MS = 8_000
+/** A resumed daemon may need to miss several heartbeats before it sees its old socket is dead. */
+const PAUSE_RECONNECT_GRACE_MS = HEARTBEAT_MS * 5
 /** A freshly started daemon gets this long to connect. */
 const CONNECT_TIMEOUT_MS = 20_000
 
@@ -238,7 +240,8 @@ const logTail = async (userId: string, sandboxId: string) => {
 const connect = async (userId: string, sandboxId: string) => {
   if (daemonStatus(sandboxId).connected) return
   const how = await start(userId, sandboxId, false)
-  if (await waitForDaemon(sandboxId, how === 'running' ? RECONNECT_GRACE_MS : CONNECT_TIMEOUT_MS)) return
+  const grace = daemonWasPaused(sandboxId) ? PAUSE_RECONNECT_GRACE_MS : RECONNECT_GRACE_MS
+  if (await waitForDaemon(sandboxId, how === 'running' ? grace : CONNECT_TIMEOUT_MS)) return
   // Running but not connecting: likely dialing an old URL. Start it over.
   if (how === 'running') {
     await start(userId, sandboxId, true)

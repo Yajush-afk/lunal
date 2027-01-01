@@ -259,6 +259,7 @@ const greet = async (
     pending: new Map(),
   }
   connections.set(sandboxId, connection)
+  reconnectingAfterPause.delete(sandboxId)
   previous?.socket.close(CloseCode.Replaced, 'another daemon connected')
   send(socket, {
     type: 'welcome',
@@ -382,16 +383,21 @@ export const onDaemonEvent = (event: DaemonEvent, listener: (sandboxId: string, 
 
 /** Drops the sandbox's daemon, if connected: its sandbox has ended, or its tokens were revoked. The daemon exits. */
 export const disconnectDaemon = (sandboxId: string, reason = 'sandbox ended') => {
+  reconnectingAfterPause.delete(sandboxId)
   connections.get(sandboxId)?.socket.close(CloseCode.Unauthorized, reason)
   closeLinks(sandboxId)
 }
 
+const reconnectingAfterPause = new Set<string>()
+export const daemonWasPaused = (sandboxId: string) => reconnectingAfterPause.has(sandboxId)
+
 /** A provider can freeze the VM before its sockets close. Drop that connection without retiring the daemon. */
 export const disconnectPausedDaemon = (sandboxId: string, connectedAt: Date) => {
   const connection = connections.get(sandboxId)
-  if (!connection || connection.connectedAt !== connectedAt) return
+  if (connection && connection.connectedAt !== connectedAt) return
+  reconnectingAfterPause.add(sandboxId)
   connections.delete(sandboxId)
-  connection.socket.terminate()
+  connection?.socket.terminate()
   closeLinks(sandboxId)
 }
 
