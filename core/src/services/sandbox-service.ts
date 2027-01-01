@@ -16,7 +16,7 @@ import {
   type SandboxProvider,
   type SandboxState,
 } from '../sandbox/types.js'
-import { daemonStatus, disconnectDaemon } from './daemon-gateway.js'
+import { daemonStatus, disconnectDaemon, disconnectPausedDaemon } from './daemon-gateway.js'
 import {
   credentialSizes,
   getCredential,
@@ -643,7 +643,9 @@ export const pauseOnProvider = async (userId: string, sandbox: Sandbox) => {
   const provider = requireProvider(sandbox.provider)
   if (!provider.pause || !sandbox.externalId) return false
   const credential = await getCredential(userId, sandbox.credentialId)
+  const daemon = daemonStatus(sandbox.id)
   await providerCall({ provider, credentialId: credential.id }, () => provider.pause!(revealCredentials(credential), sandbox.externalId!))
+  if (daemon.connected) disconnectPausedDaemon(sandbox.id, daemon.connectedAt)
   // Forget its deadline, so the next call resumes it.
   awake.delete(sandbox.id)
   await prisma.sandbox.updateMany({ where: { id: sandbox.id, status: 'RUNNING' }, data: { status: 'STOPPED' } })

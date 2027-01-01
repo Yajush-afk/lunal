@@ -386,6 +386,15 @@ export const disconnectDaemon = (sandboxId: string, reason = 'sandbox ended') =>
   closeLinks(sandboxId)
 }
 
+/** A provider can freeze the VM before its sockets close. Drop that connection without retiring the daemon. */
+export const disconnectPausedDaemon = (sandboxId: string, connectedAt: Date) => {
+  const connection = connections.get(sandboxId)
+  if (!connection || connection.connectedAt !== connectedAt) return
+  connections.delete(sandboxId)
+  connection.socket.terminate()
+  closeLinks(sandboxId)
+}
+
 /**
  * The lowest token version a sandbox's daemon may still connect with, after a
  * revocation. A daemon whose hello was being checked as the version moved on
