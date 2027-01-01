@@ -52,11 +52,15 @@ export const slackTaskInput = z.object({
   userId: id,
   sourceTs: ts,
   rootTs: ts,
-  source: z.enum(['mention', 'dm', 'shortcut']),
+  source: z.enum(['mention', 'dm', 'shortcut', 'thread_control']),
   text: z.string().max(40_000),
   isDm: z.boolean(),
   files: z.array(slackFileCandidate).max(50).optional(),
   hasAttachments: z.boolean().optional(),
+  restartBindingId: z
+    .string()
+    .regex(/^c[a-z0-9]{20,31}$/)
+    .optional(),
   unreadableContent: z.boolean().optional(),
   sourceAuthor: slackAuthor.optional(),
 })
@@ -253,6 +257,13 @@ export const parseSlackReviewReference = (value: string) => {
   return { id, version: Number(version) }
 }
 
+export const THREAD_ACTIONS = ['lunal_follow_up', 'lunal_stop', 'lunal_mute', 'lunal_unmute', 'lunal_disconnect'] as const
+export type SlackThreadAction = (typeof THREAD_ACTIONS)[number]
+const threadAction = z.object({
+  action_id: z.enum(THREAD_ACTIONS),
+  value: z.string().regex(/^c[a-z0-9]{20,31}:\d{1,9}(?::c[a-z0-9]{20,31})?$/),
+})
+
 const interaction = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('message_action'),
@@ -271,9 +282,12 @@ const interaction = z.discriminatedUnion('type', [
     user: z.object({ id, team_id: id.optional() }),
     trigger_id: z.string().min(1).max(256),
     view: z.object({ id, hash: z.string().optional() }).optional(),
+    channel: z.object({ id }).optional(),
+    container: z.object({ message_ts: ts.optional(), channel_id: id.optional() }).optional(),
     actions: z.tuple([
       z.union([
         z.object({ action_id: z.literal('lunal_choose_route'), value: requestId }),
+        threadAction,
         z.object({
           action_id: z.enum(['lunal_retry_context', 'lunal_retry_files', 'lunal_continue_with_files']),
           value: reviewReference,

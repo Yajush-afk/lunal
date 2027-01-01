@@ -10,6 +10,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 ## Unreleased
 
 - Slack tasks can include permitted thread messages and files you select, with a private review when context is missing.
+- Slack task owners can follow up, stop the current run, mute updates, or disconnect from the task’s status card.
 - `lunal-cli login`: Ctrl-C now always cleans up and exits.
 
 ## web 0.1.0-beta.43 - 2026-12-31

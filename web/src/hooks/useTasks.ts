@@ -84,6 +84,7 @@ export interface TaskChat {
 }
 
 export interface Task extends TaskSummary {
+  slackOrigin?: { url: string; connected: boolean } | null
   baseBranch: string | null
   sandboxCredentialId: string
   agentCredentialId: string

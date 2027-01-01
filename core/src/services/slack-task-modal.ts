@@ -31,6 +31,7 @@ const option = (label: string, index: number) => ({ text: plain(label.slice(0, 7
 
 export type MenuChoices = {
   followUp?: boolean
+  followUpBindingId?: string
   environments: string[]
   agents: Array<{ agentCredentialId: string; model?: string }>
   defaultEffort?: { agentCredentialId: string; model?: string; effort: string }
@@ -54,8 +55,9 @@ export const createSlackTaskRequest = async (installationId: string, requestKey:
 }
 
 export const findSlackTaskBinding = (installationId: string, input: SlackTaskInput) =>
-  prisma.slackTaskBinding.findUnique({
-    where: { installationId_channelId_threadTs: { installationId, channelId: input.channelId, threadTs: input.rootTs } },
+  prisma.slackTaskBinding.findFirst({
+    where: { installationId, channelId: input.channelId, OR: [{ threadTs: input.rootTs }, { disconnectedThreadTs: input.rootTs }] },
+    orderBy: [{ activeThreadTs: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }, { id: 'desc' }],
   })
 
 export const routeMenu = (
@@ -133,7 +135,7 @@ export const routeMenu = (
     blocks.splice(1)
     blocks.push({ type: 'context', elements: [plain('This follows up in your existing Lunal task.')] })
   }
-  if (input.source === 'shortcut' && followUp) {
+  if (input.source === 'shortcut' && followUp && (input.text || input.unreadableContent)) {
     const emptyText = input.unreadableContent ? '(Message content could not be read. Describe what you need in the prompt.)' : '(No text)'
     blocks.unshift({ type: 'section', text: plain(`Selected message\n${input.text.slice(0, 2800) || emptyText}`) })
   }
@@ -287,7 +289,9 @@ export const findSlackTaskRequest = async (id: string, scope: Scope) => {
 export const openSlackTaskModal = async (
   triggerId: string,
   scope: Scope,
-  loadRequest: () => Promise<{ id: string; input: SlackTaskInput; versions?: SlackAuthorizationVersions } | null>,
+  loadRequest: () => Promise<
+    { id: string; input: SlackTaskInput; versions?: SlackAuthorizationVersions; bindingId?: string } | { notice: string } | null
+  >,
 ) => {
   const connection = await slackTaskInstallation(scope)
   if (!connection) return
@@ -304,6 +308,8 @@ export const openSlackTaskModal = async (
     const pending = await loadRequest()
     if (!pending) {
       view = info('This request has expired or has already been submitted. Start again in Slack.')
+    } else if ('notice' in pending) {
+      view = info(pending.notice)
     } else {
       requestId = pending.id
       const existing = await findSlackTaskRequest(requestId, scope)
@@ -316,10 +322,16 @@ export const openSlackTaskModal = async (
         return
       }
       const request = existing.request
-      const binding = await findSlackTaskBinding(connection.installation.id, pending.input)
+      const latestBinding = await findSlackTaskBinding(connection.installation.id, pending.input)
+      const binding = latestBinding?.activeThreadTs ? latestBinding : null
+      const needsRestart = latestBinding && !binding && latestBinding.id !== pending.input.restartBindingId
+      const invalidRestart = pending.input.restartBindingId && (binding || !latestBinding)
+      const invalidFollowUp = pending.bindingId && pending.bindingId !== binding?.id
       const authorization = await authorizeSlackTaskInput(pending.input, pending.versions, Boolean(binding))
       if (!authorization.allowed) {
         view = info(authorization.message)
+      } else if (needsRestart || invalidRestart || invalidFollowUp) {
+        view = info('This thread changed. Mention @Lunal to confirm creating a new task or follow up on the active task.')
       } else {
         const { choices, defaults } = await loadSlackTaskRouting(pending.input, authorization.lunalUserId, authorization.installation.id)
         if (binding && binding.ownerId !== authorization.lunalUserId) {
@@ -350,7 +362,7 @@ export const openSlackTaskModal = async (
               versions: { ...authorization.versions },
               reviewVersion: { increment: 1 },
               contextPreview: preview ? (preview as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
-              choices: { ...menu.choices, view: menu.view } as Prisma.InputJsonValue,
+              choices: { ...menu.choices, ...(binding && { followUpBindingId: binding.id }), view: menu.view } as Prisma.InputJsonValue,
             },
           })
           if (saved.count) {

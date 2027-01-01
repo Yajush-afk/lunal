@@ -39,6 +39,8 @@ vi.mock('../src/lib/prisma.js', () => {
     },
     'taskMessage.findMany': () => [],
     'taskMessage.update': () => ({ id: 'm' }),
+    'taskMessage.updateMany': () => ({ count: 1 }),
+    'taskMessage.findUniqueOrThrow': () => ({ id: 'm' }),
     'providerCredential.findUnique': () => ({ limits: null }),
     'taskAttachment.findMany': () => [],
   }
@@ -53,12 +55,13 @@ vi.mock('../src/lib/prisma.js', () => {
         },
       },
     )
+  const transaction = (work: Promise<unknown>[] | ((db: unknown) => unknown)) =>
+    typeof work === 'function' ? work(new Proxy({}, { get: (_target, name: string) => model(name) })) : Promise.all(work)
   return {
     prisma: new Proxy(
       {},
       {
-        get: (_target, name: string) =>
-          name === '$transaction' ? (all: Promise<unknown>[]) => Promise.all(all) : name === '$executeRaw' ? async () => 0 : model(name),
+        get: (_target, name: string) => (name === '$transaction' ? transaction : name === '$executeRaw' ? async () => 0 : model(name)),
       },
     ),
   }
