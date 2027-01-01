@@ -216,6 +216,9 @@ model Sandbox {
   /// When the provider ends it regardless of use: set for ones with a fixed
   /// lifetime Lunal can't extend (Modal). The work is saved before then.
   expiresAt     DateTime?
+  /// For a provider that deletes ones paused too long (Luxor): when Lunal wakes it and pauses it
+  /// again, which starts that time over. Null = the provider wasn't asked about this pause yet.
+  pauseRenewAt  DateTime?
   /// What's already done in this sandbox, so a message doesn't check again
   /// (git signed in, the environment's scripts' hash, agents installed).
   /// Kept here, not in memory, so it outlives a core deploy.
@@ -234,6 +237,7 @@ model Sandbox {
 
   @@unique([provider, externalId])
   @@index([status, expiresAt])
+  @@index([status, pauseRenewAt])
   @@index([userId, status])
   @@index([credentialId, status])
   @@index([pauseWhenIdle, status, lastActiveAt])

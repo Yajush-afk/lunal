@@ -3,8 +3,10 @@ import {
   InvalidArgumentError,
   InvalidAuthTokenError,
   InvalidResourceConfigError,
+  InvalidStateError,
   LuxorSandbox,
   MissingAuthTokenError,
+  PauseFailedError,
   PermissionDeniedError,
   QuotaExceededError,
   RateLimitedError,
@@ -18,6 +20,7 @@ import {
   WaitReadyFailedError,
   stderrText,
   stdoutText,
+  type Session,
   type SessionState,
 } from '@luxorai/sandbox'
 import { ProviderError, sizeOptions, type Credentials, type SandboxProvider, type SandboxState } from '../types.js'
@@ -34,6 +37,9 @@ import { truncateOutput, withProviderErrors } from '../util.js'
  *   terminated. Lunal pauses idle ones itself and extends live ones.
  * - Pausing keeps disk and memory but closes connections. /tmp is cleared by a
  *   snapshot; Luxor's docs disagree on whether a pause clears it too.
+ * - A paused one is deleted once the workspace's pause retention is over (7 days
+ *   unless Luxor changed it; asking for more is a create error). Each pause
+ *   starts it over, so Lunal renews it (`pausedFor`).
  * - A workspace that never bought credits gets a restricted network, and the
  *   daemon can't reach Lunal from it: create is refused (see below).
  * - A container image (`template`) needs linux/amd64 and /bin/sh; the first
@@ -112,6 +118,57 @@ const toState = (state: SessionState): SandboxState => {
       return 'TERMINATED'
     default:
       return 'STARTING'
+  }
+}
+
+/** The sandbox's session. Luxor still knows one that has ended, but refuses anything done with it: that's as good as not found. */
+const findSession = async (client: InstanceType<typeof LuxorSandbox>, externalId: string) => {
+  const session = await client.get(externalId)
+  if (toState(session.state) === 'TERMINATED') throw new SessionTerminatedError(`Session ${externalId} has ended.`)
+  return session
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** One shut down from inside can't be resumed until Luxor has saved its disk, which takes most of a minute. */
+const SHUTDOWN_SAVE_MS = 90_000
+const SHUTDOWN_RETRY_MS = 2_000
+
+const resume = async (session: Session) => {
+  const deadline = Date.now() + SHUTDOWN_SAVE_MS
+  for (;;) {
+    try {
+      return await session.resume()
+    } catch (error) {
+      // The SDK's wait ended, but the original resume can still complete.
+      if (error instanceof ResumeWaitTimeoutError) return session.waitResumed()
+      if (!(error instanceof InvalidStateError && /pause snapshot/i.test(error.message))) throw error
+      if (Date.now() >= deadline) {
+        throw new ProviderError(
+          'unavailable',
+          'Luxor is still saving this sandbox after it was shut down. Try again in a minute.',
+          ID,
+          error,
+        )
+      }
+      await sleep(SHUTDOWN_RETRY_MS)
+    }
+  }
+}
+
+/** Brings a stopped sandbox back up, once whatever it's in the middle of is over. */
+const wake = async (session: Session) => {
+  // Luxor refuses to resume one that's still pausing. A pause that fails leaves it running.
+  if (session.state === 'PAUSING') {
+    await session.waitPaused().catch((error: unknown) => {
+      if (!(error instanceof PauseFailedError)) throw error
+    })
+  }
+  if (session.state === 'PAUSED' || session.state === 'USER_SHUTDOWN') {
+    await resume(session)
+    await session.refresh()
+  } else if (session.state === 'RESUMING') {
+    await session.waitResumed()
   }
 }
 
@@ -202,24 +259,34 @@ export const luxorProvider: SandboxProvider = {
   // Resumes a paused sandbox, and extends its deadline to `timeoutMs` from now if it's sooner (a day at most per call).
   keepAwake: (credentials, externalId, timeoutMs) =>
     call(credentials, async (client) => {
-      const session = await client.get(externalId)
-      if (session.state === 'PAUSED' || session.state === 'PAUSING' || session.state === 'USER_SHUTDOWN') {
-        await session.resume().catch((error: unknown) => {
-          if (!(error instanceof ResumeWaitTimeoutError)) throw error
-          // The SDK's wait ended, but the original resume can still complete.
-          return session.waitResumed()
-        })
-        await session.refresh()
-      } else if (session.state === 'RESUMING') {
-        await session.waitResumed()
+      const session = await findSession(client, externalId)
+      let resumed = false
+      // Again when a pause from elsewhere lands meanwhile: Luxor extends a paused one too, so only its state tells.
+      for (let tries = 0; tries < 3; tries++) {
+        if (toState(session.state) === 'STOPPED') {
+          resumed = true
+          await wake(session)
+        }
+        const missing = Date.now() + timeoutMs - session.timeoutAt.getTime()
+        if (missing > 0) await session.extend(Math.min(missing, DAY_MS))
+        if (toState(session.state) !== 'STOPPED') return resumed
       }
-      const missing = Date.now() + timeoutMs - session.timeoutAt.getTime()
-      if (missing > 0) await session.extend(Math.min(missing, DAY_MS))
+      throw new ProviderError('unavailable', 'This sandbox is paused again each time Lunal wakes it. Try again.', ID)
     }),
 
   pause: (credentials, externalId) =>
     call(credentials, async (client) => {
-      await (await client.get(externalId)).pause()
+      const session = await findSession(client, externalId)
+      if (session.state === 'PAUSED' || session.state === 'USER_SHUTDOWN') return
+      if (session.state === 'PAUSING') await session.waitPaused()
+      else await session.pause()
+    }),
+
+  // Also set for one its own user shut down, which Luxor keeps like a paused one.
+  pausedFor: (credentials, externalId) =>
+    call(credentials, async (client) => {
+      const { pausedAt, pauseExpiresAt } = await client.get(externalId)
+      return pausedAt && pauseExpiresAt ? { from: pausedAt, until: pauseExpiresAt } : null
     }),
 
   snapshot: (credentials, externalId, name) => call(credentials, async (client) => (await client.createSnapshot(externalId, { name })).id),

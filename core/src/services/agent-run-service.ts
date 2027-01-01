@@ -284,7 +284,8 @@ const follow = (run: LiveRun) => {
         if (run.ended) return
         if (Date.now() >= deadline) return abandon(run, 'Lost the sandbox while the agent was working.')
         follow(run)
-        await catchUp(run)
+        // One still being started is caught up once it has: until then the daemon doesn't know it.
+        if (run.started) await catchUp(run)
       })()
     },
   })
@@ -349,14 +350,16 @@ export interface StartAgentInput {
 
 /**
  * Starts a run, waiting while the daemon still winds down one that was just
- * stopped (it answers "busy" until the agent has let go).
+ * stopped (it answers "busy" until the agent has let go). Sent again after a
+ * pause cut it off, the run may be there already: then it's started too.
  */
-const startWhenFree = async <T>(start: () => Promise<T>): Promise<T> => {
+const startWhenFree = async (start: () => Promise<unknown>) => {
   const deadline = Date.now() + 20_000
   for (;;) {
     try {
-      return await start()
+      return void (await start())
     } catch (error) {
+      if (error instanceof HttpError && error.code === 'daemon_exists') return
       if (!(error instanceof HttpError && error.code === 'daemon_busy') || Date.now() > deadline) throw error
       await new Promise((resolve) => setTimeout(resolve, 100))
     }

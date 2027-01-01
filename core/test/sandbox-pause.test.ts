@@ -10,7 +10,12 @@ const sandbox = { id: 'pause-test', provider: 'fake', credentialId: 'key', exter
 
 vi.mock('../src/lib/prisma.js', () => ({
   prisma: {
-    sandbox: { findUnique: async () => sandbox, findFirst: async () => sandbox, updateMany: async () => ({ count: 1 }) },
+    sandbox: {
+      findUnique: async () => sandbox,
+      findFirst: async () => sandbox,
+      count: async () => 1,
+      updateMany: async () => ({ count: 1 }),
+    },
     user: { findUniqueOrThrow: async () => ({ sandboxIdleMinutes: 15 }) },
   },
 }))

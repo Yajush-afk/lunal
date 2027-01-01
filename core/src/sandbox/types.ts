@@ -249,6 +249,12 @@ export interface BrowserUrl {
   expiresAt?: number
 }
 
+/** How long a provider keeps a paused sandbox. */
+export interface PausedFor {
+  from: Date
+  until: Date
+}
+
 export interface SandboxProvider extends Connector {
   info: ProviderInfo
   create(credentials: Credentials, input: CreateSandboxInput): Promise<CreatedSandbox>
@@ -279,15 +285,23 @@ export interface SandboxProvider extends Connector {
   /**
    * For sandboxes that pause when idle: keeps it running (resuming it if
    * paused) for `timeoutMs` from now, then lets it pause. May shorten an
-   * earlier, longer deadline.
+   * earlier, longer deadline. True when it wasn't up and is now, where the
+   * adapter can tell: connections from before a pause are dead.
    */
-  keepAwake?(credentials: Credentials, externalId: string, timeoutMs: number): Promise<void>
+  keepAwake?(credentials: Credentials, externalId: string, timeoutMs: number): Promise<boolean | void>
   /**
    * For sandboxes that don't pause on their own: pauses it now, keeping its
    * memory and disk, and `keepAwake` resumes it. Lunal calls it once the
-   * owner's idle time has passed.
+   * owner's idle time has passed. Must succeed if it's already paused.
    */
   pause?(credentials: Credentials, externalId: string): Promise<void>
+  /**
+   * For providers that delete a sandbox left paused too long: when this one
+   * was paused and when it's deleted, or null while it isn't paused. Waking
+   * and pausing it again must start that time over: Lunal does so before it
+   * runs out (`renewPausedSandboxes`).
+   */
+  pausedFor?(credentials: Credentials, externalId: string): Promise<PausedFor | null>
   /**
    * Saves the sandbox's disk (and on some providers its memory) as a snapshot
    * new sandboxes can start from. The sandbox may be stopped or paused by it:
