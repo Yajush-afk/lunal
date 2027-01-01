@@ -20,6 +20,7 @@ export const providers = [
   'Islo',
   'Koyeb',
   'LangSmith',
+  'Luxor',
   'Maritime',
   'Modal',
   'Morph',

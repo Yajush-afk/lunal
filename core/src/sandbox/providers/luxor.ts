@@ -1,0 +1,217 @@
+import {
+  CommandTimeoutError,
+  InvalidArgumentError,
+  InvalidAuthTokenError,
+  InvalidResourceConfigError,
+  LuxorSandbox,
+  MissingAuthTokenError,
+  PermissionDeniedError,
+  QuotaExceededError,
+  RateLimitedError,
+  SessionNotFoundError,
+  SessionTerminatedError,
+  SnapshotNotFoundError,
+  UnauthorizedError,
+  UnavailableError,
+  CapacityUnavailableError,
+  stderrText,
+  stdoutText,
+  type SessionState,
+} from '@luxorai/sandbox'
+import { ProviderError, sizeOptions, type Credentials, type SandboxProvider, type SandboxState } from '../types.js'
+import { truncateOutput, withProviderErrors } from '../util.js'
+
+/*
+ * Luxor (formerly Tenki): Ubuntu 24.04 microVMs with passwordless sudo,
+ * billed per second. What to know (from Luxor's docs):
+ * - Sizes are free-form (1-16 vCPU / 64 GB on Starter, 32 / 128 on Growth), so
+ *   every Lunal size fits; the account's own cap shows up as a create error.
+ * - A sandbox has a fixed lifetime (30 minutes unless told, 24 hours at most
+ *   at create; `extend` adds up to 24 hours per call). It never pauses for
+ *   inactivity: at its deadline one that was used is paused, one that wasn't is
+ *   terminated. Lunal pauses idle ones itself and extends live ones.
+ * - Pausing keeps disk and memory but closes connections. /tmp is cleared by a
+ *   snapshot; Luxor's docs disagree on whether a pause clears it too.
+ * - A workspace that never bought credits gets a restricted network, and the
+ *   daemon can't reach Lunal from it: create is refused (see below).
+ * - A container image (`template`) needs linux/amd64 and /bin/sh; the first
+ *   create for an image and size is prepared (up to an hour) before it starts.
+ */
+
+const ID = 'luxor'
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/**
+ * Runs the command through bash as a login shell on Luxor's own image (its
+ * Node and tools are put on PATH by the login profile). A container image
+ * (marked by /etc/luxor/image-runtime.json) often has no bash, and a login
+ * shell would reset its PATH, so it gets plain `sh -c`.
+ */
+const RUNNER = 'if [ ! -e /etc/luxor/image-runtime.json ] && command -v bash >/dev/null 2>&1; then exec bash -lc "$1"; fi; exec sh -c "$1"'
+
+const classify = (error: unknown) => {
+  if (
+    error instanceof UnauthorizedError ||
+    error instanceof InvalidAuthTokenError ||
+    error instanceof MissingAuthTokenError ||
+    error instanceof PermissionDeniedError
+  )
+    return 'auth'
+  if (error instanceof SessionNotFoundError || error instanceof SnapshotNotFoundError) return 'not_found'
+  if (error instanceof RateLimitedError) return 'rate_limited'
+  if (error instanceof QuotaExceededError) return 'quota_exceeded'
+  if (error instanceof CommandTimeoutError) return 'timeout'
+  if (error instanceof InvalidArgumentError || error instanceof InvalidResourceConfigError) return 'invalid_request'
+  if (error instanceof UnavailableError || error instanceof CapacityUnavailableError) return 'unavailable'
+  return undefined
+}
+
+/** Runs `fn` with a client for this key, closed afterwards. */
+const call = <T>(credentials: Credentials, fn: (client: InstanceType<typeof LuxorSandbox>) => Promise<T>) =>
+  withProviderErrors(ID, classify, async () => {
+    const client = new LuxorSandbox({ apiKey: credentials.apiKey })
+    try {
+      return await fn(client)
+    } finally {
+      client.close()
+    }
+  })
+
+const isGone = (error: unknown) => error instanceof SessionNotFoundError || error instanceof SessionTerminatedError
+
+const toState = (state: SessionState): SandboxState => {
+  switch (state) {
+    case 'RUNNING':
+      return 'RUNNING'
+    case 'PAUSING':
+    case 'PAUSED':
+    case 'RESUMING':
+    case 'USER_SHUTDOWN':
+      return 'STOPPED'
+    case 'TERMINATING':
+    case 'TERMINATED':
+      return 'TERMINATED'
+    default:
+      return 'STARTING'
+  }
+}
+
+/** Lunal's tags: lowercased, at most 32 characters each, at most 20. */
+const tagsOf = (labels: Record<string, string>) =>
+  Object.entries(labels)
+    .map(([key, value]) =>
+      `${key}-${value}`
+        .toLowerCase()
+        .replace(/[^a-z0-9_.-]/g, '-')
+        .slice(0, 32),
+    )
+    .slice(0, 20)
+
+export const luxorProvider: SandboxProvider = {
+  info: {
+    id: ID,
+    name: 'Luxor',
+    description: 'Ubuntu microVMs with sudo, billed per second, that pause with their memory and resume.',
+    website: 'https://luxor.ai',
+    keysUrl: 'https://app.luxor.ai',
+    fields: [{ key: 'apiKey', label: 'API key', secret: true, required: true, placeholder: 'lx_...' }],
+    primaryField: 'apiKey',
+    templateLabel: 'Container image',
+    defaultTemplate: '',
+    capabilities: { portsAtCreate: false, pauseWhenIdle: false, snapshots: true },
+    // 1–16 vCPU and up to 64 GB: every size fits exactly.
+    sizes: sizeOptions(),
+  },
+
+  verify: (credentials) =>
+    call(credentials, async (client) => {
+      await client.list()
+    }),
+
+  create: (credentials, input) =>
+    call(credentials, async (client) => {
+      const size = sizeOptions().find((option) => option.id === (input.size ?? 'xsmall'))!
+      const session = await client.create({
+        name: `lunal-${input.sandboxId.toLowerCase()}`,
+        cpuCores: size.cpus,
+        memoryMb: size.memoryGB * 1024,
+        // A snapshot brings its own disk; an image has to fit, and coding agents clone and install.
+        ...(input.snapshot ? {} : { diskSizeGb: 20 }),
+        env: input.env,
+        metadata: input.labels,
+        tags: tagsOf(input.labels),
+        maxDurationMs: Math.min(input.timeoutMs, DAY_MS),
+        ...(input.snapshot ? { snapshotId: input.snapshot } : input.template ? { containerImage: input.template } : {}),
+      })
+      // Workspaces without bought credits only reach an allowlist; the daemon can't dial Lunal from there.
+      if (session.networkMode === 'RESTRICTED') {
+        await session.closeIfOpen().catch(() => {})
+        throw new ProviderError(
+          'network_limited',
+          'Luxor limits the internet of sandboxes in a workspace that has never bought credits, so Lunal can’t connect to them. Buy credits in Luxor’s Billing tab, then start a new sandbox.',
+          ID,
+        )
+      }
+      return { externalId: session.id, state: toState(session.state) }
+    }),
+
+  getState: (credentials, externalId) =>
+    call(credentials, async (client) => {
+      try {
+        return toState((await client.get(externalId)).state)
+      } catch (error) {
+        if (isGone(error)) return 'TERMINATED'
+        throw error
+      }
+    }),
+
+  exec: (credentials, externalId, input) =>
+    call(credentials, async (client) => {
+      const session = await client.get(externalId)
+      const result = await session.exec('sh', {
+        args: ['-c', RUNNER, 'lunal', input.command],
+        cwd: input.cwd,
+        env: input.env,
+        timeoutMs: input.timeoutMs,
+      })
+      if (result.status === 'TIMED_OUT') throw Object.assign(new Error('The command ran out of time.'), { name: 'TimeoutError' })
+      return { exitCode: result.exitCode, stdout: truncateOutput(stdoutText(result)), stderr: truncateOutput(stderrText(result)) }
+    }),
+
+  // Resumes a paused sandbox, and extends its deadline to `timeoutMs` from now if it's sooner (a day at most per call).
+  keepAwake: (credentials, externalId, timeoutMs) =>
+    call(credentials, async (client) => {
+      const session = await client.get(externalId)
+      if (session.state === 'PAUSED' || session.state === 'PAUSING' || session.state === 'USER_SHUTDOWN') {
+        await session.resume()
+        await session.refresh()
+      }
+      const missing = Date.now() + timeoutMs - session.timeoutAt.getTime()
+      if (missing > 0) await session.extend(Math.min(missing, DAY_MS))
+    }),
+
+  pause: (credentials, externalId) =>
+    call(credentials, async (client) => {
+      await (await client.get(externalId)).pause()
+    }),
+
+  snapshot: (credentials, externalId, name) => call(credentials, async (client) => (await client.createSnapshot(externalId, { name })).id),
+
+  deleteSnapshot: (credentials, snapshotId) =>
+    call(credentials, async (client) => {
+      try {
+        await client.deleteSnapshot(snapshotId)
+      } catch (error) {
+        if (!(error instanceof SnapshotNotFoundError)) throw error
+      }
+    }),
+
+  destroy: (credentials, externalId) =>
+    call(credentials, async (client) => {
+      try {
+        await (await client.get(externalId)).closeIfOpen()
+      } catch (error) {
+        if (!isGone(error)) throw error
+      }
+    }),
+}
