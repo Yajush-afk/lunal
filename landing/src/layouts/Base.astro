@@ -16,9 +16,11 @@ interface Props {
   description?: string
   /** Keep the page out of search results (the 404 page). */
   noindex?: boolean
+  /** The closing card's "Coming to" row. Off where the page has its own. */
+  comingTo?: boolean
 }
 
-const { title = siteTitle, description = siteDescription, noindex = false } = Astro.props
+const { title = siteTitle, description = siteDescription, noindex = false, comingTo = true } = Astro.props
 
 // Link previews need absolute URLs. They come from `site` in astro.config.mjs;
 // until that is set, the tags fall back to root-relative paths.
@@ -143,7 +145,7 @@ const structuredData = {
     <!-- The clouds hang behind the closing card and fade out behind the footer. -->
     <div class="relative isolate mt-[7.4rem] max-mobile:mt-20">
       <CloudBand side="top" />
-      <Community />
+      <Community comingTo={comingTo} />
       <Footer />
     </div>
     <Reveal />

@@ -1,0 +1,173 @@
+---
+// Where to get Lunal: the iOS app, with a look at it, the web app, and the
+// platforms it's still coming to (so the closing card leaves those out here).
+import Sources from '../components/Sources.astro'
+import Base from '../layouts/Base.astro'
+import Button from '../components/Button.astro'
+import Globe from '../components/Globe.astro'
+import JiggIcon from '../components/JiggIcon.astro'
+import PlatformIcon from '../components/PlatformIcon.astro'
+import ceiling from '../assets/ceiling.webp'
+import ceilingPink from '../assets/ceiling-pink.webp'
+import screen from '../assets/app-ios.webp'
+import { downloads, platforms } from '../data/platforms'
+import { appStore, tryUrl } from '../data/site'
+
+const ios = downloads.find((platform) => platform.name === 'iOS')!
+const points = ['Start a task and follow your agent', 'Read the changes and open the pull request', 'Get a notification when it’s done']
+---
+
+<Base title="Download Lunal" description="Get Lunal on your devices. Start coding agents in the cloud on one, and follow them and review their changes on another." comingTo={false}>
+  <!-- The home page's painted ceiling, behind the nav and the hero. -->
+  <div class="relative isolate">
+    <picture class="contents"><Sources name="ceiling" /><img class="ceiling" src={ceiling.src} width={ceiling.width} height={ceiling.height} alt="" aria-hidden="true" fetchpriority="low" /></picture>
+    <section class="relative px-6 pt-24 pb-8 max-mobile:px-4 max-mobile:pt-14" data-reveal-group="load">
+      <div class="mx-auto flex max-w-[72rem] flex-col items-center text-center">
+        <h1 class="text-[clamp(2rem,4.2vw,2.75rem)] leading-[1.1] font-semibold tracking-[-0.03em]" data-reveal style="--rise: 16px; --blur: 6px; --dur: 900ms">
+          Download Lunal
+        </h1>
+        <p class="mt-4 max-w-[28rem] text-[16px] leading-[1.6] text-balance text-body" data-reveal style="--rise: 10px; --blur: 4px; --dur: 900ms; --delay: 100ms">
+          Get Lunal on your devices. <br class="max-mobile:hidden" />Start a task on one, and pick it up on another.
+        </p>
+      </div>
+
+      <div class="mx-auto mt-16 max-w-[60rem] max-mobile:mt-10" data-reveal style="--rise: 24px; --blur: 6px; --dur: 1000ms; --delay: 180ms">
+        <div class="card grid grid-cols-2 p-2.5 max-tablet:grid-cols-1">
+          <div class="flex flex-col items-start justify-center px-8 py-10 max-tablet:px-3.5 max-tablet:pt-7 max-tablet:pb-5">
+            <span class="tile"><PlatformIcon platform={{ ...ios, height: 24 }} /></span>
+            <h2 class="mt-6 text-[22px] leading-7 font-semibold tracking-[-0.02em]">Lunal for iOS</h2>
+            <p class="mt-1.5 text-[15px] leading-6 text-pretty text-muted">Your coding agents, in your pocket.</p>
+            <ul class="mt-6 grid gap-3">
+              {
+                points.map((point) => (
+                  <li class="flex items-start gap-2.5 text-[14px] leading-5 text-body">
+                    <JiggIcon name="checkmark" class="mt-px size-4 shrink-0 text-muted" />
+                    {point}
+                  </li>
+                ))
+              }
+            </ul>
+            <Button href={appStore} variant="primary" class="mt-8"><JiggIcon name="download" />Get it on the App Store</Button>
+            <p class="mt-3 text-[13px] leading-5 text-muted">Free. Needs an iPhone with iOS 16.4 or later.</p>
+          </div>
+          <div class="picture max-tablet:order-first">
+            <picture class="contents"><Sources name="ceiling-pink" /><img class="sky" src={ceilingPink.src} width={ceilingPink.width} height={ceilingPink.height} alt="" aria-hidden="true" decoding="async" /></picture>
+            <div class="phone">
+              <picture class="contents"><Sources name="app-ios" /><img src={screen.src} width={screen.width} height={screen.height} alt="A task in the Lunal app: the agent added coupons to a checkout and all 18 tests pass." decoding="async" /></picture>
+              <span class="island" aria-hidden="true"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card mt-3 flex items-center gap-4 p-6 max-mobile:flex-wrap">
+          <span class="tile"><JiggIcon name="globe" still class="size-6" /></span>
+          <div class="min-w-0 flex-1">
+            <h2 class="text-[17px] leading-6 font-semibold tracking-[-0.01em]">Lunal on the web</h2>
+            <p class="mt-0.5 text-[14px] leading-6 text-pretty text-muted">Everything in your browser, on any computer. Nothing to install.</p>
+          </div>
+          <Button href={tryUrl} target="_self" rel={undefined} class="!bg-ink/10 !shadow-none hover:!bg-ink/15 max-mobile:w-full"><Globe />Try on Web</Button>
+        </div>
+
+        <div class="card mt-3 p-6">
+          <h2 id="coming-to" class="text-[17px] leading-6 font-semibold tracking-[-0.01em]">Coming to</h2>
+          <p class="mt-0.5 text-[14px] leading-6 text-pretty text-muted">We’re bringing Lunal to more platforms. Until then, use the web app on any device.</p>
+          <ul class="mt-6 grid grid-cols-5 gap-3 max-mobile:gap-x-1 max-[350px]:grid-cols-3 max-[350px]:gap-y-5" aria-labelledby="coming-to">
+            {
+              platforms.map((platform) => (
+                <li class="flex flex-col items-center gap-2.5 text-[14px] font-medium text-body max-mobile:text-[13px]">
+                  <span class="tile"><PlatformIcon platform={{ ...platform, height: platform.height * 1.5 }} /></span>
+                  {platform.name}
+                </li>
+              ))
+            }
+          </ul>
+        </div>
+      </div>
+    </section>
+  </div>
+</Base>
+
+<style>
+  .ceiling {
+    position: absolute;
+    z-index: -1;
+    top: -4.8rem; /* the nav's height and a little more */
+    left: 0;
+    width: 100%;
+    height: calc(100% + 10.9rem);
+    max-width: none;
+    object-fit: cover;
+    object-position: top;
+    pointer-events: none;
+    opacity: 0.11;
+    -webkit-mask-image: linear-gradient(to top, transparent, #000 12rem);
+    mask-image: linear-gradient(to top, transparent, #000 12rem);
+  }
+  .card {
+    border-radius: 1.75rem;
+    /* Clear of the painting behind it: white on the light page, a lighter gray on the dark one. */
+    background: light-dark(#fff, color-mix(in srgb, var(--ink) 9%, var(--paper)));
+  }
+  .tile {
+    display: grid;
+    flex: none;
+    width: 2.75rem;
+    height: 2.75rem;
+    place-items: center;
+    border-radius: 0.875rem;
+    color: var(--ink);
+    background: color-mix(in srgb, var(--ink) 8%, transparent);
+  }
+  /* The phone stands in the picture and runs off its bottom edge. */
+  .picture {
+    position: relative;
+    overflow: hidden;
+    height: 30rem;
+    border-radius: 1.125rem;
+    background: var(--brand);
+  }
+  .sky {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .phone {
+    position: absolute;
+    top: 3rem;
+    left: 50%;
+    width: min(18.5rem, 82%);
+    padding: 0.5rem;
+    border-radius: 3.1rem;
+    translate: -50% 0;
+    background: #050506;
+    box-shadow:
+      0 0 0 2px #8b898e,
+      0 30px 60px -10px rgb(0 0 0 / 0.45);
+  }
+  .phone img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 2.6rem;
+  }
+  .island {
+    position: absolute;
+    top: 1.15rem;
+    left: 50%;
+    width: 27%;
+    aspect-ratio: 125 / 37;
+    border-radius: 999px;
+    translate: -50% 0;
+    background: #000;
+  }
+  @media (width < 761px) {
+    .picture {
+      height: 20rem;
+    }
+    .phone {
+      top: 2rem;
+    }
+  }
+</style>

@@ -144,6 +144,8 @@ export interface DaemonMethods {
   'fs.read': { params: { path: string; maxBytes: number }; result: FsReadResult }
   /** Writes a file, creating its folders. */
   'fs.write': { params: { path: string; base64: string }; result: { size: number } }
+  /** Replace a regular file only if its contents still match the SHA-256 from the read. */
+  'fs.replace': { params: { root: string; path: string; base64: string; originalHash: string }; result: { size: number } }
   /** Opens a shell in a PTY; its output comes back as `terminal.data` events. */
   'terminal.open': { params: TerminalOpenParams; result: { pid: number | null; skipped?: boolean } }
   'terminal.close': { params: { id: string }; result: null }

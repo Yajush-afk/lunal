@@ -4,10 +4,10 @@ import BrandRow from '../BrandRow.astro'
 import Button from '../Button.astro'
 import CloudBand from '../CloudBand.astro'
 import Globe from '../Globe.astro'
-import Icon from '../Icon.astro'
+import DownloadButton from '../DownloadButton.astro'
 import AgentConfetti from '../AgentConfetti.astro'
 import ComingTo from '../ComingTo.astro'
-import { changelog, discord, tryUrl } from '../../data/site'
+import { changelog, tryUrl } from '../../data/site'
 import { latest } from '../../lib/changelog'
 
 const release = latest('web')
@@ -44,9 +44,10 @@ const release = latest('web')
     <p class="mt-4 max-w-[34rem] text-[16px] leading-[1.6] text-balance text-[color-mix(in_srgb,var(--text)_20%,var(--muted))] max-mobile:text-[15px]" data-reveal style="--rise: 14px; --blur: 6px; --dur: 1000ms; --delay: 180ms">
       Run Claude Code, Codex, Gemini and more in their own cloud sandboxes. Start ten tasks, close your laptop, and come back to diffs.
     </p>
-    <div class="mt-11 flex flex-wrap justify-center gap-2.5 max-mobile:mt-8" data-reveal style="--rise: 12px; --blur: 4px; --dur: 900ms; --delay: 280ms">
+    <!-- z-10: the Download menu opens over the rows below. -->
+    <div class="relative z-10 mt-11 flex flex-wrap justify-center gap-2.5 max-mobile:mt-8" data-reveal style="--rise: 12px; --blur: 4px; --dur: 900ms; --delay: 280ms">
       <Button href={tryUrl} target="_self" rel={undefined} variant="primary"><Globe />Try on Web</Button>
-      <Button href={discord}><Icon name="discord" />Join our Discord</Button>
+      <DownloadButton />
     </div>
     <ComingTo id="hero-platforms" center class="mt-6 text-muted" data-reveal style="--rise: 8px; --blur: 4px; --dur: 900ms; --delay: 340ms" />
   </div>

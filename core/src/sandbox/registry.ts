@@ -1,4 +1,5 @@
 import { blaxelProvider } from './providers/blaxel.js'
+import { cubicleProvider } from './providers/cubicle.js'
 import { daytonaProvider } from './providers/daytona.js'
 import { freestyleProvider } from './providers/freestyle.js'
 import { koyebProvider } from './providers/koyeb.js'
@@ -38,6 +39,7 @@ const providers: SandboxProvider[] = [
   boatProvider,
   codesandboxProvider,
   createosProvider,
+  cubicleProvider,
   daytonaProvider,
   freestyleProvider,
   instaboxProvider,

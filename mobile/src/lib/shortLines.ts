@@ -24,6 +24,7 @@ const SHORT: Record<string, string> = {
   boat: 'Made for coding agents',
   codesandbox: 'Resumes in seconds',
   createos: 'Pauses when idle',
+  cubicle: 'Pauses with its memory',
   daytona: 'Dev machines with snapshots',
   e2b: 'Made for AI agents',
   freestyle: 'Fast Linux machines',

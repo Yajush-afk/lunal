@@ -1,9 +1,9 @@
 ---
 // One platform's mark from data/platforms, cropped to its drawing and sized by its own height.
-import { platforms } from '../data/platforms'
+import type { Platform } from '../data/platforms'
 
 interface Props {
-  platform: (typeof platforms)[number]
+  platform: Platform
   class?: string
 }
 

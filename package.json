@@ -1,7 +1,7 @@
 {
   "name": "lunal",
   "private": true,
-  "version": "0.1.0-beta.43",
+  "version": "0.1.0-beta.44",
   "description": "An open-source platform to run your coding agents in the cloud on your own subscriptions.",
   "packageManager": "pnpm@10.27.0",
   "engines": {

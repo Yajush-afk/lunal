@@ -1,5 +1,5 @@
 /*
- * LUNAL at the end of every page, as a flip-dot board: the dots the cursor passes
+ * A word as a flip-dot board (DotWord.astro): the dots the cursor passes
  * over turn to their other side and, a moment later, back. A click or tap turns
  * the whole word over, outwards from where it lands. Left alone, the dots only
  * swell and shrink slowly. With reduced motion the still SVG letters stay.
@@ -10,8 +10,8 @@ const SPREAD = 1.1 // How fast a click travels, in pixels a millisecond.
 const NEVER = Infinity
 
 function start(art: HTMLElement) {
-  const canvas = art.querySelector<HTMLCanvasElement>('[data-lunal-canvas]')
-  const letters = art.querySelector<SVGSVGElement>('[data-lunal-letters]')
+  const canvas = art.querySelector<HTMLCanvasElement>('[data-dots-canvas]')
+  const letters = art.querySelector<SVGSVGElement>('[data-dots-letters]')
   const shape = letters?.querySelector('path')?.getAttribute('d')
   const ctx = canvas?.getContext('2d')
   if (!canvas || !letters || !shape || !ctx) return
@@ -57,9 +57,9 @@ function start(art: HTMLElement) {
     const scale = Math.min(window.devicePixelRatio || 1, 2)
     canvas.width = Math.round((width + MARGIN * 2) * scale)
     canvas.height = Math.round((height + MARGIN * 2) * scale)
-    pitch = Math.max(3.4, width / 175)
-    reach = Math.min(76, Math.max(30, width * 0.055))
     const unit = box.width / width
+    pitch = Math.max(3.4, 7.2 / unit)
+    reach = Math.min(76, Math.max(30, 70 / unit))
     const xs: number[] = []
     const ys: number[] = []
     const shares: number[] = []
@@ -212,4 +212,4 @@ function start(art: HTMLElement) {
   document.addEventListener('visibilitychange', run)
 }
 
-if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) document.querySelectorAll<HTMLElement>('[data-lunal]').forEach(start)
+if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) document.querySelectorAll<HTMLElement>('[data-dots]').forEach(start)

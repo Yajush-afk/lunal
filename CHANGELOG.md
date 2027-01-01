@@ -9,13 +9,16 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 
 ## Unreleased
 
-- Slack tasks can include permitted thread messages and files you select, with a private review when context is missing.
-- Slack task owners can follow up, stop the current run, mute updates, or disconnect from the task’s status card.
-- Slack task owners can answer agent questions in Slack and open the exact tool approval in Lunal.
-- Slack shows task results and verified GitHub PR status when the conversation's output policy allows it, and retries delayed updates in the background.
-- `lunal-cli login`: Ctrl-C now always cleans up and exits.
-- Start a project in a new GitHub repo without leaving Lunal: in an environment, pick **New repository…** from the repo picker, name it, and it's created on GitHub and picked. If you connected GitHub before this, approve it once there for your account or organization.
+- New sandbox provider: Cubicle. Its sandboxes are virtual machines in Europe with Docker inside, which pause with their memory when idle and resume on use. Sizes your plan doesn't include are locked.
 - Sandbox providers: Luxor, Ubuntu microVMs that Lunal pauses when idle, keeping their memory. Its workspaces need bought credits first: until then Luxor limits their internet and Lunal can't connect.
+- `lunal-cli login`: Ctrl-C now always cleans up and exits.
+- Replace All edits only the files you confirm and shows which ones it couldn't save. Bulk Git actions handle the selected paths in batches.
+
+## web 0.1.0-beta.44 - 2027-01-01
+
+### New repos from Lunal
+
+- Start a project in a new GitHub repo without leaving Lunal: in an environment, pick **New repository…** from the repo picker, name it, and it's created on GitHub and picked. If you connected GitHub before this, approve it once there for your account or organization.
 
 ## web 0.1.0-beta.43 - 2026-12-31
 

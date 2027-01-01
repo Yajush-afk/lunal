@@ -1,0 +1,110 @@
+---
+// "Download" in two parts: the words go to the download page, and the arrow
+// opens a small menu of the apps people can get (`downloads` in data/platforms).
+// Works without JavaScript, like the phone menu. The menu has the app's menu
+// look (web/src/components/ui/Menu.tsx).
+import JiggIcon from './JiggIcon.astro'
+import PlatformIcon from './PlatformIcon.astro'
+import { downloads } from '../data/platforms'
+import { download } from '../data/site'
+
+interface Props {
+  // Another fill for the button.
+  class?: string
+}
+
+const { class: className } = Astro.props
+---
+
+<div
+  class:list={[
+    'download relative inline-flex h-10 rounded-full text-[15px] font-semibold whitespace-nowrap text-ink select-none',
+    'bg-[color-mix(in_srgb,var(--ink)_7%,var(--paper))] shadow-[inset_0_0_0_1px_var(--border)]',
+    className,
+  ]}
+>
+  <a class="flex items-center gap-2 rounded-l-full pr-3 pl-4 max-narrow:gap-1.5 max-narrow:pr-2 max-narrow:pl-3.5 transition-colors duration-150 hover:bg-ink/5" href={download}><JiggIcon name="download" class="size-[1.125rem]" />Download</a>
+  <span class="my-2.5 w-px bg-ink/15" aria-hidden="true"></span>
+  <details class="group/download">
+    <summary class="grid h-full w-10 place-items-center rounded-r-full pr-1 max-narrow:w-8 transition-colors duration-150 hover:bg-ink/5" aria-label="Choose an app">
+      <JiggIcon name="chevronDown" still class="size-4 transition-transform duration-200 ease-smooth group-open/download:rotate-180" />
+    </summary>
+    <ul class="download-menu absolute top-[calc(100%+0.375rem)] left-1/2 z-10 w-40 rounded-[11px] p-[5px] text-left">
+      {
+        downloads.map((platform) => (
+          <li>
+            <a class="flex h-8 items-center gap-[9px] rounded-[6px] px-2.5 text-[13.5px] font-medium text-ink transition-colors duration-150 hover:bg-ink/[0.06] pointer-coarse:h-10" href={platform.href} target="_blank" rel="noopener">
+              <PlatformIcon platform={platform} class="shrink-0" />
+              {platform.name}
+              <span class="ml-auto text-[12px] font-normal text-muted">{platform.store}</span>
+            </a>
+          </li>
+        ))
+      }
+    </ul>
+  </details>
+</div>
+
+<script>
+  // Closes on a click or focus outside, on picking an app, and on Escape.
+  for (const menu of document.querySelectorAll<HTMLDetailsElement>('.download details')) {
+    const dismissOutside = (event: Event) => {
+      if (event.target instanceof Node && !menu.contains(event.target)) menu.open = false
+    }
+    document.addEventListener('click', dismissOutside)
+    document.addEventListener('focusin', dismissOutside)
+    menu.querySelector('ul')!.addEventListener('click', () => {
+      menu.open = false
+    })
+    document.addEventListener('keydown', (event) => {
+      if (!menu.open || event.key !== 'Escape') return
+      event.preventDefault()
+      menu.open = false
+      menu.querySelector('summary')!.focus()
+    })
+  }
+</script>
+
+<style>
+  .download summary {
+    cursor: pointer;
+    list-style: none;
+  }
+  .download summary::-webkit-details-marker {
+    display: none;
+  }
+  .download summary:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  /* The popover shadows and the raised surface from design.md, so it stands off the dark page. */
+  .download-menu {
+    translate: -50% 0;
+    transform-origin: top;
+    background: #fff;
+    box-shadow:
+      0 0 0 0.5px rgb(0 0 0 / 0.06),
+      0 18px 40px -12px rgb(0 0 0 / 0.18),
+      0 4px 12px -4px rgb(0 0 0 / 0.06);
+  }
+  :global(:root[data-theme='dark']) .download-menu {
+    background: #2a2a2d;
+    box-shadow:
+      0 0 0 0.5px rgb(255 255 255 / 0.1),
+      0 18px 40px -12px rgb(0 0 0 / 0.6);
+  }
+  .download [open] .download-menu {
+    animation: download-in 200ms var(--ease);
+  }
+  @keyframes download-in {
+    from {
+      opacity: 0;
+      transform: scale(0.96) translateY(-4px);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .download [open] .download-menu {
+      animation: none;
+    }
+  }
+</style>

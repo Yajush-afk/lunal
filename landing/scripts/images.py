@@ -20,6 +20,7 @@ PICTURES = {
     "table": (56, 1000),
     "desk-dark": (55, 960),
     "desk-light": (55, 960),
+    "app-ios": (62, 560),  # mobile/app-store/raw/steps.png, 720px wide
 }
 
 for name, (quality, small) in PICTURES.items():

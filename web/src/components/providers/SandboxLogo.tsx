@@ -21,6 +21,7 @@ const BRANDS: Record<string, Brand> = {
   boat: ['#263FA9', '#8197F5'],
   langsmith: ['#2B8FD6', '#80D0FF'],
   islo: ['#D9961F', '#FFD283'],
+  cubicle: ['#B05930', '#D98A62'],
   luxor: ['#E5A512', '#FFC547'],
 }
 

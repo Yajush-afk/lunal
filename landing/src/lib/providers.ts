@@ -14,6 +14,7 @@ export const providers = [
   'Boat',
   'CodeSandbox',
   'CreateOS',
+  'Cubicle',
   'Daytona',
   'Freestyle',
   'Instabox',

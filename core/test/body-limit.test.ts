@@ -20,6 +20,14 @@ describe('API body limits', () => {
     expect(bodyLimitFor(req('POST', '/tasks/t1/messages'))).toBe(PROMPT_LIMIT)
   })
 
+  test('only Replace All can send a large list of confirmed paths', () => {
+    expect(bodyLimitFor(req('POST', '/tasks/t1/files/replace'))).toBe(FILE_LIMIT)
+    expect(bodyLimitFor(req('POST', '/Tasks/t1/Files/Replace/'))).toBe(FILE_LIMIT)
+    expect(bodyLimitFor(req('PUT', '/tasks/t1/files/replace'))).toBe(JSON_LIMIT)
+    expect(bodyLimitFor(req('POST', '/tasks/t1/files/replace/other'))).toBe(JSON_LIMIT)
+    expect(bodyLimitFor(req('POST', '/tasks/t1/files/search'))).toBe(JSON_LIMIT)
+  })
+
   test('config writes get route-specific limits after auth', () => {
     expect(configBodyLimitFor(req('POST', '/environments'))).toBe(ENVIRONMENT_LIMIT)
     expect(configBodyLimitFor(req('POST', '/environments/'))).toBe(ENVIRONMENT_LIMIT)

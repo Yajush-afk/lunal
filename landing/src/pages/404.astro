@@ -1,19 +1,51 @@
 ---
-// Served for any path that isn't a page (wrangler.jsonc: not_found_handling).
+// Served for any path that isn't a page (wrangler.jsonc: not_found_handling):
+// 404 in the footer's dots, over the home page's painted ceiling.
 import Base from '../layouts/Base.astro'
 import Button from '../components/Button.astro'
+import DotWord from '../components/DotWord.astro'
+import Sources from '../components/Sources.astro'
+import ceiling from '../assets/ceiling.webp'
 import { home } from '../data/site'
+
+// The same letters as LUNAL's, at the same scale.
+const letters =
+  'M237.4 8.3V292.5H268.3V366.6H237.4V443.1H128.9V366.6H0V292.5L93.7 8.3ZM128.9 292.5V107.4L81.1 292.5ZM546.8 155.5V300.5Q546.8 349.9 541.4 372.5Q536 395 519.1 414.6Q502.2 434.3 478.3 442.8Q454.4 451.4 424.9 451.4Q385.9 451.4 360.1 442.4Q334.4 433.4 319 414.4Q303.7 395.3 297.3 374.2Q290.8 353.1 290.8 307.2V155.5Q290.8 95.6 301.2 65.8Q311.5 36 342.3 18Q373 0 416.8 0Q452.5 0 480.7 12.5Q508.9 25 522.9 43Q536.8 61 541.8 83.5Q546.8 106.1 546.8 155.5ZM438.3 119Q438.3 84.3 434.9 75.6Q431.6 66.9 419.2 66.9Q407.1 66.9 403.2 76.1Q399.3 85.4 399.3 119V331.1Q399.3 369 403 376.8Q406.6 384.6 418.7 384.6Q430.8 384.6 434.5 375.4Q438.3 366.3 438.3 334.4ZM807 8.3V292.5H837.9V366.6H807V443.1H698.5V366.6H569.6V292.5L663.3 8.3ZM698.5 292.5V107.4L650.7 292.5Z'
 ---
 
 <Base title="Page not found · Lunal" description="This page doesn't exist." noindex>
-  <section class="px-6 pt-32 pb-24 max-mobile:px-4 max-mobile:pt-20">
-    <div class="mx-auto max-w-[72rem]">
-      <p class="text-[14px] font-medium text-brand">404</p>
-      <h1 class="mt-3 text-[clamp(2rem,4.2vw,2.75rem)] leading-[1.1] font-semibold tracking-[-0.03em]">Page not found</h1>
-      <p class="mt-4 max-w-[36rem] text-[16px] leading-[1.6] text-body">This page doesn't exist or has moved.</p>
-      <div class="mt-7">
-        <Button href={home} target="_self" rel={undefined} variant="primary">Back to home</Button>
+  <div class="relative isolate">
+    <picture class="contents"><Sources name="ceiling" /><img class="ceiling" src={ceiling.src} width={ceiling.width} height={ceiling.height} alt="" aria-hidden="true" fetchpriority="low" /></picture>
+    <!-- As tall as the window under the 4rem nav, so the clouds only show on scrolling. -->
+    <section class="relative flex min-h-[calc(100svh-4rem)] flex-col justify-center px-6 pt-16 pb-24 max-mobile:px-4">
+      <div class="mx-auto flex w-full max-w-[72rem] flex-col items-center text-center">
+        <div class="w-full max-w-[40rem] select-none" data-dots aria-hidden="true">
+          <DotWord id="not-found-dots" letters={letters} width={837.9} height={451.4} />
+        </div>
+        <h1 class="mt-12 text-[clamp(1.5rem,2.8vw,2rem)] leading-[1.15] font-semibold tracking-[-0.025em] max-mobile:mt-9">Page not found</h1>
+        <p class="mt-3 max-w-[28rem] text-[16px] leading-[1.6] text-balance text-body">This page doesn’t exist or has moved.</p>
+        <div class="mt-7">
+          <Button href={home} variant="primary">Back to home</Button>
+        </div>
       </div>
-    </div>
-  </section>
+    </section>
+  </div>
 </Base>
+
+<style>
+  .ceiling {
+    position: absolute;
+    z-index: -1;
+    top: -4.8rem; /* the nav's height and a little more */
+    left: 0;
+    width: 100%;
+    height: calc(100% + 10.9rem);
+    max-width: none;
+    object-fit: cover;
+    object-position: top;
+    pointer-events: none;
+    opacity: 0.11;
+    -webkit-mask-image: linear-gradient(to top, transparent, #000 12rem);
+    mask-image: linear-gradient(to top, transparent, #000 12rem);
+  }
+</style>

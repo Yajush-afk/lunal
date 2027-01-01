@@ -3,10 +3,11 @@
 // column. It sits in the page flow, so it takes up its own space above the hero.
 import Button from './Button.astro'
 import Globe from './Globe.astro'
+import Icon from './Icon.astro'
 import StarButton from './StarButton.astro'
 import JiggIcon from './JiggIcon.astro'
 import type { JiggName } from '../lib/jigg'
-import { changelog, home, nav, pricing, students, tryUrl } from '../data/site'
+import { changelog, discord, home, nav, pricing, students, tryUrl } from '../data/site'
 
 const mobileIcons: Record<string, JiggName> = {
   [`${home}#agents`]: 'bot',
@@ -14,7 +15,6 @@ const mobileIcons: Record<string, JiggName> = {
   [pricing]: 'tag',
   [students]: 'hatGraduation',
   [changelog]: 'history',
-  [`${home}#faq`]: 'info',
 }
 ---
 
@@ -27,13 +27,22 @@ const mobileIcons: Record<string, JiggName> = {
     <nav class="flex gap-1 max-tablet:gap-0 max-mobile:hidden" aria-label="Sections">
       {
         nav.map((link) => (
-          <a class:list={["rounded-full px-3 py-1.5 text-[14px] max-tablet:px-2 font-medium text-muted transition-colors duration-150 hover:bg-ink/5 hover:text-ink", link.label === 'FAQ' && "max-tablet:hidden"]} href={link.href}>
+          <a class="rounded-full px-3 py-1.5 text-[14px] max-tablet:px-2 font-medium text-muted transition-colors duration-150 hover:bg-ink/5 hover:text-ink" href={link.href}>
             {link.label}
           </a>
         ))
       }
     </nav>
     <div class="flex items-center gap-2 justify-self-end max-narrow:gap-1.5">
+      <a
+        class="grid size-[2.125rem] shrink-0 place-items-center rounded-full bg-[color-mix(in_srgb,var(--ink)_7%,var(--paper))] text-ink shadow-[inset_0_0_0_1px_var(--border)] transition-[background-color,transform] duration-150 ease-smooth hover:bg-[color-mix(in_srgb,var(--ink)_11%,var(--paper))] active:scale-[0.97] max-[350px]:hidden mobile:max-[830px]:hidden"
+        href={discord}
+        target="_blank"
+        rel="noopener"
+        aria-label="Join our Discord"
+      >
+        <Icon name="discord" class="size-4" />
+      </a>
       <StarButton />
       <div class="contents max-narrow:[&>a]:px-2 max-narrow:[&>a]:text-[13px] max-narrow:[&_svg]:hidden">
         <Button href={tryUrl} target="_self" rel={undefined} variant="primary" size="small"><Globe />Try on Web</Button>

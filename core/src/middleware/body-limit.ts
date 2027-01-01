@@ -2,7 +2,7 @@ import type { Request } from 'express'
 
 /** Most JSON bodies stay small. */
 export const JSON_LIMIT = '100kb'
-/** Saving an edited file (up to 1 MB of text). */
+/** Saving an edited file or sending the list of paths confirmed for Replace All. */
 export const FILE_LIMIT = '2mb'
 /** A prompt can carry files (10 MB, as base64). */
 export const PROMPT_LIMIT = '15mb'
@@ -17,6 +17,7 @@ export const SANDBOX_LIMIT = '20mb'
 /** The pre-auth JSON body limit for a request under `/api`. */
 export const bodyLimitFor = (req: Pick<Request, 'method' | 'path'>): string => {
   if (req.method === 'PUT' && /^\/tasks\/[^/]+\/files\/content\/?$/i.test(req.path)) return FILE_LIMIT
+  if (req.method === 'POST' && /^\/tasks\/[^/]+\/files\/replace\/?$/i.test(req.path)) return FILE_LIMIT
   if (req.method === 'POST' && /^\/tasks(\/[^/]+\/messages)?\/?$/i.test(req.path)) return PROMPT_LIMIT
   return JSON_LIMIT
 }

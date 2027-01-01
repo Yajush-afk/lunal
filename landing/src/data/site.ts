@@ -16,6 +16,7 @@ export const repo = 'lunal-cloud/lunal'
 export const github = `https://github.com/${repo}`
 export const discord = 'https://discord.gg/3jJSy3HWX9'
 export const x = 'https://x.com/uselunal'
+export const appStore = 'https://apps.apple.com/in/app/lunal-cloud-coding-agents/id6853563014'
 export const instagram = 'https://www.instagram.com/uselunal'
 export const facebook = 'https://www.facebook.com/profile.php?id=61597937787655'
 export const linkedin = 'https://www.linkedin.com/company/uselunal/'
@@ -34,6 +35,7 @@ export const home = '/'
 export const changelog = '/changelog/'
 export const pricing = '/pricing/'
 export const students = '/students/'
+export const download = '/download/'
 export const terms = '/terms/'
 export const privacy = '/privacy/'
 export const refund = '/refund/'
@@ -84,7 +86,7 @@ export const faq = [
   },
   {
     q: 'Which agents and sandboxes can I use?',
-    a: '23 sandbox providers and 13+ coding agents, including Claude Code, Codex and Gemini. Nearly every other agent works too, through the ACP Registry.',
+    a: '24 sandbox providers and 13+ coding agents, including Claude Code, Codex and Gemini. Nearly every other agent works too, through the ACP Registry.',
   },
   {
     q: 'Do I pay Lunal for my agents and sandboxes?',
@@ -118,5 +120,4 @@ export const nav = [
   { label: 'Pricing', href: pricing },
   { label: 'Students', href: students },
   { label: 'Changelog', href: changelog },
-  { label: 'FAQ', href: `${home}#faq` },
 ]

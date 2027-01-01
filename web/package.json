@@ -1,7 +1,7 @@
 {
   "name": "web",
   "private": true,
-  "version": "0.1.0-beta.43",
+  "version": "0.1.0-beta.44",
   "description": "Frontend (React + Vite + TanStack Query)",
   "type": "module",
   "engines": {

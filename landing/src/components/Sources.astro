@@ -3,7 +3,7 @@
 // <img>: half the size of the WebP, which stays as the fallback. Phones get a
 // smaller one. scripts/images.py makes them.
 interface Props {
-  name: 'ceiling' | 'ceiling-wide' | 'ceiling-pink' | 'clouds' | 'table' | 'desk-dark' | 'desk-light'
+  name: 'app-ios' | 'ceiling' | 'ceiling-wide' | 'ceiling-pink' | 'clouds' | 'table' | 'desk-dark' | 'desk-light'
 }
 const { name } = Astro.props
 const files = import.meta.glob<string>('../assets/*.avif', { eager: true, query: '?url', import: 'default' })

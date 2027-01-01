@@ -3,33 +3,21 @@
 // talking. The painting is there twice: whole, under the letters, and again over
 // them without its right end, so the last L stands in front of the man on the
 // right and everyone else sits in front of the word. The dots turn over
-// under the cursor (scripts/lunal-dots.ts); the SVG's own are what stands there without
-// JavaScript or with reduced motion.
+// under the cursor anywhere on the painting (DotWord.astro).
+import DotWord from './DotWord.astro'
 import Sources from './Sources.astro'
 import table from '../assets/table.webp'
 
 const letters = 'M113.062 0V347.778H181.812V434.79H0V0H113.062ZM465.539 0V290.576C465.539 323.519 464.465 346.704 462.316 360.132C460.168 373.381 453.812 387.077 443.249 401.221C432.686 415.186 418.721 425.838 401.354 433.179C384.167 440.34 363.846 443.921 340.392 443.921C314.432 443.921 291.515 439.624 271.642 431.03C251.769 422.437 236.909 411.247 227.062 397.461C217.215 383.675 211.396 369.173 209.606 353.955C207.816 338.558 206.921 306.331 206.921 257.275V0H319.982V326.025C319.982 345.003 320.967 357.178 322.936 362.549C325.085 367.741 329.292 370.337 335.558 370.337C342.72 370.337 347.285 367.472 349.255 361.743C351.403 355.835 352.477 342.049 352.477 320.386V0H465.539ZM760.814 0V434.79H661.717L602.904 237.134V434.79H508.372V0H602.904L666.283 195.776V0H760.814ZM1000.77 0L1065.49 434.79H949.741L944.102 356.641H903.55L896.836 434.79H779.746L837.217 0H1000.77ZM940.879 279.565C935.15 230.33 929.421 169.548 923.692 97.2168C912.233 180.29 905.072 241.073 902.207 279.565H940.879ZM1196.95 0V347.778H1265.7V434.79H1083.88V0H1196.95Z'
 ---
 
-<div class="art" data-lunal aria-hidden="true">
+<div class="art" data-dots aria-hidden="true">
   <div class="scene">
     <picture class="contents"><Sources name="table" /><img src={table.src} width={table.width} height={table.height} alt="" loading="lazy" decoding="async" /></picture>
-    <div class="word">
-      <svg viewBox="0 0 1265.7 443.93" data-lunal-letters>
-        <defs><pattern id="lunal-dots" width="7.2" height="7.2" patternUnits="userSpaceOnUse"><rect x="1.1" y="1.1" width="5" height="5" fill="currentColor" /></pattern></defs>
-        <!-- The letters' solid shape in the page's color, so nothing shows between the dots. -->
-        <path d={letters} fill="var(--paper)" />
-        <path class="still" d={letters} fill="url(#lunal-dots)" />
-      </svg>
-      <canvas data-lunal-canvas></canvas>
-    </div>
+    <div class="word"><DotWord id="lunal-dots" letters={letters} width={1265.7} height={443.93} solid /></div>
     <picture class="contents"><Sources name="table" /><img class="front" src={table.src} width={table.width} height={table.height} alt="" loading="lazy" decoding="async" /></picture>
   </div>
 </div>
-
-<script>
-  import '../scripts/lunal-dots'
-</script>
 
 <style>
   .art { overflow-x: clip; user-select: none; -webkit-tap-highlight-color: transparent; }
@@ -47,22 +35,7 @@ const letters = 'M113.062 0V347.778H181.812V434.79H0V0H113.062ZM465.539 0V290.57
     pointer-events: none;
   }
   .front { position: absolute; bottom: 0; left: 0; clip-path: inset(0 16.46% 0 0); }
-  .word { position: absolute; top: 0; left: 14.03%; width: 81.14%; color: var(--brand); }
-  svg { display: block; width: 100%; height: auto; }
-  canvas {
-    position: absolute;
-    top: -8px;
-    left: -8px;
-    width: calc(100% + 16px);
-    height: calc(100% + 16px);
-    max-width: none;
-    display: none;
-    pointer-events: none;
-    /* Read by the script: the color of the dots' other side. */
-    outline: 0 solid light-dark(#4a4a4a, #9c9c9c);
-  }
-  .art[data-live] canvas { display: block; }
-  .art[data-live] .still { display: none; }
+  .word { position: absolute; top: 0; left: 14.03%; width: 81.14%; }
   /* A little wider than a phone, for a bigger word. */
   @media (max-width: 760px) { .scene { width: 108.33%; margin-left: -7.22%; } }
 </style>

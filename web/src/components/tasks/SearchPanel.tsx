@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { IconChevronRight, IconClose, IconError, IconFileSearch, IconMore, IconReload, IconSearch } from '@/icons'
 import PanelNote from '@/components/tasks/PanelNote'
 import { EntryIcon } from '@/components/tasks/fileBits'
@@ -6,6 +6,7 @@ import UiSpinner from '@/components/ui/Spinner'
 import type { OpenOptions } from '@/hooks/useEditorTabs'
 import { useFileSearch, useReplaceInFiles, type SearchMatch, type SearchParams, type Task } from '@/hooks/useTasks'
 import { apiErrorMessage } from '@/lib/apiError'
+import { replaceScope } from '@/lib/searchReplace'
 import { toast } from '@/lib/toast'
 import { confirm } from '@/components/ui/ConfirmDialog'
 
@@ -16,6 +17,8 @@ import { confirm } from '@/components/ui/ConfirmDialog'
  */
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
+const replacementCount = ({ replaced, files }: { replaced: number; files: number }) =>
+  `Replaced ${plural(replaced, 'occurrence')} in ${plural(files, 'file')}`
 
 export default function SearchPanel({
   task,
@@ -62,28 +65,56 @@ export default function SearchPanel({
 
   const search = useFileSearch(task.id, settled)
   const replaceAll = useReplaceInFiles(task.id)
+  const report = replaceAll.data
   const locked = task.status === 'RUNNING' || task.archived
   const files = (settled && search.data?.files.filter((file) => !dismissed.has(file.path))) || []
   const count = files.reduce((sum, file) => sum + file.matches.reduce((n, match) => n + match.ranges.length, 0), 0)
 
-  const doReplace = async (paths?: string[]) => {
-    if (!settled || locked) return
-    const scope = paths ? files.filter((file) => paths.includes(file.path)) : files
-    const hits = scope.reduce((sum, file) => sum + file.matches.reduce((n, match) => n + match.ranges.length, 0), 0)
+  const scope = locked || replaceAll.isPending ? null : replaceScope(params, settled, search, files)
+  const canReplace = scope !== null
+  const confirming = useRef<{ stale: boolean } | null>(null)
+  // A refresh can invalidate a confirmation even if the search text stays the same.
+  useLayoutEffect(() => {
+    if (confirming.current) confirming.current.stale = true
+  }, [params, replace, dismissed, search.data, canReplace])
+  useLayoutEffect(() => {
+    return () => {
+      confirming.current = null
+    }
+  }, [task.id])
+
+  const doReplace = async (path?: string) => {
+    if (!canReplace) return
+    const paths = path === undefined ? scope.paths : [path]
+    if (paths.length > 500) {
+      toast.error('Narrow your search to 500 files or fewer to replace all matches.')
+      return
+    }
+    const input = { ...scope, replace, paths }
+    const pending = { stale: false }
+    confirming.current = pending
+    const warning = search.data?.truncated
+      ? ' Only some results are shown. This replaces every match in the selected files and leaves other files alone.'
+      : ''
     const ok = await confirm({
-      title: `Replace ${plural(hits, 'occurrence')}?`,
-      description: `Across ${plural(scope.length, 'file')}, with "${replace}".`,
+      title: `Replace all matches in ${plural(paths.length, 'file')}?`,
+      description: `Replace "${input.query}" with "${replace}".${warning}`,
       confirmLabel: 'Replace',
       danger: false,
     })
+    if (confirming.current !== pending) return
+    confirming.current = null
     if (!ok) return
-    replaceAll.mutate(
-      { ...settled, replace, paths: paths ?? (dismissed.size ? scope.map((file) => file.path) : undefined) },
-      {
-        onSuccess: (done) => toast.success(`Replaced ${plural(done.replaced, 'occurrence')} in ${plural(done.files, 'file')}`),
-        onError: (error) => toast.error("Couldn't replace", { description: apiErrorMessage(error) }),
+    if (pending.stale) {
+      toast.info('The search changed. Review the results and try again.')
+      return
+    }
+    replaceAll.mutate(input, {
+      onSuccess: (done) => {
+        if (!done.failed?.length) toast.success(replacementCount(done))
       },
-    )
+      onError: (error) => toast.error("Couldn't replace", { description: apiErrorMessage(error) }),
+    })
   }
 
   const toggle = (path: string) =>
@@ -140,11 +171,7 @@ export default function SearchPanel({
                   className="min-w-0 flex-1 bg-transparent px-1.5 py-[3px] leading-[18px] outline-none placeholder:text-fg-faint"
                 />
               </Field>
-              <IconAction
-                label="Replace All (⌘Enter)"
-                onClick={() => doReplace()}
-                disabled={!files.length || locked || replaceAll.isPending}
-              >
+              <IconAction label="Replace All (⌘Enter)" onClick={() => doReplace()} disabled={!canReplace}>
                 {replaceAll.isPending ? <UiSpinner className="size-3.5" /> : <ReplaceAllIcon />}
               </IconAction>
             </div>
@@ -180,6 +207,33 @@ export default function SearchPanel({
               />
             </Field>
           </label>
+        </div>
+      )}
+
+      {!!report?.failed?.length && (
+        <div role="alert" className="mx-2 my-1 max-h-[40%] shrink-0 overflow-auto rounded-md bg-wash px-2 py-1.5 text-[12px]">
+          <div className="flex items-start justify-between gap-1">
+            <span>{report.files ? replacementCount(report) : 'No files changed'}</span>
+            <IconAction label="Dismiss replacement report" onClick={() => replaceAll.reset()}>
+              <IconClose />
+            </IconAction>
+          </div>
+          <div className="text-danger">Couldn’t update {plural(report.failed.length, 'file')}</div>
+          <ul className="font-mono break-all whitespace-pre-wrap">
+            {report.failed.map((path) => (
+              <li key={path}>{path}</li>
+            ))}
+          </ul>
+          {!!report.changed?.length && (
+            <details className="mt-1">
+              <summary className="cursor-pointer text-fg-subtle">Changed files</summary>
+              <ul className="font-mono break-all whitespace-pre-wrap">
+                {report.changed.map((path) => (
+                  <li key={path}>{path}</li>
+                ))}
+              </ul>
+            </details>
+          )}
         </div>
       )}
 
@@ -245,7 +299,7 @@ export default function SearchPanel({
                 </button>
                 <span className="hidden items-center group-hover/file:flex touch:flex">
                   {showReplace && !locked && (
-                    <IconAction label="Replace All in File" onClick={() => doReplace([file.path])}>
+                    <IconAction label="Replace All in File" onClick={() => doReplace(file.path)} disabled={!canReplace}>
                       <ReplaceAllIcon />
                     </IconAction>
                   )}

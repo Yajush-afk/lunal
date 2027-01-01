@@ -886,6 +886,14 @@ export interface SearchResults {
   truncated: boolean
 }
 
+export interface ReplaceResult {
+  files: number
+  replaced: number
+  /** Only sent when one or more files failed. */
+  changed?: string[]
+  failed?: string[]
+}
+
 export const useFileSearch = (taskId: string, params: SearchParams | null) =>
   useQuery({
     queryKey: [...taskFilesKey(taskId), 'search', params],
@@ -900,8 +908,9 @@ export const useFileSearch = (taskId: string, params: SearchParams | null) =>
 export const useReplaceInFiles = (taskId: string) => {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: async (input: SearchParams & { replace: string; paths?: string[] }) =>
-      (await api.post(`/tasks/${taskId}/files/replace`, input, SLOW)).data.data as { files: number; replaced: number },
+    mutationKey: [...taskFilesKey(taskId), 'replace'],
+    mutationFn: async (input: SearchParams & { replace: string; paths: string[] }) =>
+      (await api.post(`/tasks/${taskId}/files/replace`, input, SLOW)).data.data as ReplaceResult,
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: taskFilesKey(taskId) })
       void queryClient.invalidateQueries({ queryKey: taskGitKey(taskId) })

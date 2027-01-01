@@ -1,14 +1,20 @@
 ---
 // The closing call to action: the logo, a heading and one line, the Try and
-// Discord buttons, and the platforms Lunal is coming to. Sits above the footer on
+// Download buttons, and the platforms Lunal is coming to. Sits above the footer on
 // every page, over the clouds Base.astro draws behind both.
 import Sources from '../Sources.astro'
 import Button from '../Button.astro'
 import Globe from '../Globe.astro'
-import Icon from '../Icon.astro'
+import DownloadButton from '../DownloadButton.astro'
 import ComingTo from '../ComingTo.astro'
 import ceiling from '../../assets/ceiling-wide.webp'
-import { discord, tryUrl } from '../../data/site'
+import { tryUrl } from '../../data/site'
+
+interface Props {
+  comingTo?: boolean
+}
+
+const { comingTo = true } = Astro.props
 ---
 
 <section id="community" class="px-6 pt-[10.7rem] max-mobile:px-4 max-mobile:pt-28">
@@ -28,9 +34,9 @@ import { discord, tryUrl } from '../../data/site'
       </p>
       <div class="mt-8 flex flex-wrap items-center justify-center gap-2.5" data-reveal style="--rise: 8px; --delay: 160ms">
         <Button href={tryUrl} target="_self" rel={undefined} variant="primary"><Globe />Try on Web</Button>
-        <Button href={discord} class="!bg-ink/10 !shadow-none hover:!bg-ink/15"><Icon name="discord" />Join our Discord</Button>
+        <DownloadButton class="!bg-ink/10 !shadow-none" />
       </div>
-      <ComingTo id="community-platforms" center class="mt-8 text-muted" data-reveal style="--rise: 0px; --delay: 220ms" />
+      {comingTo && <ComingTo id="community-platforms" center class="mt-8 text-muted" data-reveal style="--rise: 0px; --delay: 220ms" />}
     </div>
   </div>
 </section>

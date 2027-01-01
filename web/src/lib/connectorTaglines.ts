@@ -25,6 +25,7 @@ export const CONNECTOR_TAGLINES: Record<string, string> = {
   boat: 'Sandboxes for agents',
   codesandbox: 'microVMs that hibernate',
   createos: 'Firecracker microVMs',
+  cubicle: 'Linux VMs with Docker',
   daytona: 'Stateful dev sandboxes',
   e2b: 'Firecracker microVMs',
   freestyle: 'Fast-starting Linux VMs',

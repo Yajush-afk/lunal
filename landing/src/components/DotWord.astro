@@ -1,0 +1,51 @@
+---
+// A word in brand-pink square dots that turn over under the cursor, like a
+// flip-dot board: LUNAL in the footer, 404 on the not-found page. It fills its
+// parent's width. The nearest `data-dots` element around it is what listens to the
+// cursor (scripts/dot-word.ts). The SVG's own dots are what stands there without
+// JavaScript or with reduced motion.
+interface Props {
+  // Unique on the page: names the dots' pattern.
+  id: string
+  // The letters' outline, and the box they fill.
+  letters: string
+  width: number
+  height: number
+  // Fills the letters with the page's color, so nothing shows between the dots.
+  solid?: boolean
+}
+
+const { id, letters, width, height, solid = false } = Astro.props
+---
+
+<div class="word">
+  <svg viewBox={`0 0 ${width} ${height}`} data-dots-letters>
+    <defs><pattern id={id} width="7.2" height="7.2" patternUnits="userSpaceOnUse"><rect x="1.1" y="1.1" width="5" height="5" fill="currentColor" /></pattern></defs>
+    <path d={letters} fill={solid ? 'var(--paper)' : 'none'} />
+    <path class="still" d={letters} fill={`url(#${id})`} />
+  </svg>
+  <canvas data-dots-canvas></canvas>
+</div>
+
+<script>
+  import '../scripts/dot-word'
+</script>
+
+<style>
+  .word { position: relative; color: var(--brand); }
+  svg { display: block; width: 100%; height: auto; }
+  canvas {
+    position: absolute;
+    top: -8px;
+    left: -8px;
+    width: calc(100% + 16px);
+    height: calc(100% + 16px);
+    max-width: none;
+    display: none;
+    pointer-events: none;
+    /* Read by the script: the color of the dots' other side. */
+    outline: 0 solid light-dark(#4a4a4a, #9c9c9c);
+  }
+  :global([data-dots][data-live]) canvas { display: block; }
+  :global([data-dots][data-live]) .still { display: none; }
+</style>
